@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.3.0';
+const VERSION = '8.3.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1276,7 +1276,7 @@ async function loadWx(w) {
     const j = await (await fetch(u)).json(), cur = j.current, hp = j.hourly.pressure_msl, ht = j.hourly.time;
     const nowI = ht.findIndex(t => t >= cur.time.slice(0, 13)) || hp.length - 1, p24 = hp[Math.max(0, nowI - 24)];
     const tm = j.daily.temperature_2m_mean.filter(Number.isFinite), water = tm.slice(-7).reduce((a, b) => a + b, 0) / Math.max(1, tm.slice(-7).length);
-    WX = { at: Date.now(), t: cur.temperature_2m, p: cur.pressure_msl, dp: cur.pressure_msl - p24, wind: cur.wind_speed_10m, wdir: cur.wind_direction_10m, cloud: cur.cloud_cover, rain: cur.precipitation, water: Math.max(0, water) };
+    WX = { at: Date.now(), t: cur.temperature_2m, p: cur.pressure_msl, dp: cur.pressure_msl - p24, wind: cur.wind_speed_10m, wdir: cur.wind_direction_10m, cloud: cur.cloud_cover, rain: cur.precipitation, water: Math.max(4, water) };   // глибока водойма взимку не холодніша за ~4 °C
     (S.wx ||= {})[key] = WX; saveS(); return WX;
   } catch { WX_ERR = true; return (WX = cached || null); }
 }
@@ -1291,6 +1291,7 @@ function bite(key, wx) {
   if (wx.wind > 12) { s -= 2; why.push('сильний вітер/шторм'); } else if (wx.wind >= 1 && wx.wind <= 6) { s += 1; why.push('легкий вітер'); }
   if (key === 'crucian' && wx.wind > 2 && ((wx.wdir >= 315 || wx.wdir <= 45) || (wx.wdir >= 45 && wx.wdir <= 135))) { s -= 1; why.push('північний/східний вітер — карась гірше клює'); }
   if (wx.t >= 28 && ['carp', 'perch', 'white', 'pike'].includes(key)) { s -= 1; why.push('спека — краще на зорях або вночі'); }
+  if (w < 6 && ['perch', 'white', 'pike', 'zander'].includes(key)) { s = Math.max(s, 1); why.unshift('зимовий сезон: клює повільно, біля дна, на зимувальних ямах і бровках; найкраще — у стабільні морози, після відлиги гірше'); }
   const lvl = s >= 3 ? ['добре', '#2b8a3e'] : s >= 1 ? ['середньо', '#e67700'] : ['слабо', '#c92a2a'];
   return { lvl: lvl[0], c: lvl[1], why: why.join(', ') };
 }

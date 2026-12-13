@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.5';
+const VERSION = '8.3.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1150,7 +1150,7 @@ function habScore(key, mode, p, marks, wmax) {
   for (const [k, w] of Object.entries(W)) { const v = w * (f[k] || 0); if (v > st) { st = v; why = k; } }
   let bonus = 0;
   for (const m of marks) if (Math.abs(m.lat - p.lat) < 0.002 && Math.abs(m.lon - p.lon) < 0.003 && map.distance([m.lat, m.lon], [p.lat, p.lon]) < 200) bonus = Math.max(bonus, F.root.some(r => (m.fish || '').toLowerCase().includes(r)) ? 0.2 : 0.05);
-  return { sc: Math.min(0.95, 0.5 * ds + 0.45 * st + bonus), why };
+  return { sc: Math.min(0.95, 0.5 * ds + 0.45 * st + bonus), why, ds, st, bonus };
 }
 const WHY = { brov: 'бровка (перепад глибини)', steep: 'свал (крутий схил)', pit: 'яма / старе русло', flat: 'рівне дно', near: 'біля берега (трава, кущі)', flow: 'течія' };
 let FISHPTS = [];
@@ -1191,13 +1191,13 @@ const FISH_MIN = 0.7;          // показуємо місця з ймовір�
 function runFishOne(W0, fs, all) {
   let out = [];
   const pts = habPoints(W0), marks = PTS.filter(p => !p.bulk && (p.type === 'fish' || p.type === 'spot'));
-  const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = Infinity;   // кількість — лише за умовами місцевості
+  const minBoat = W0.dn ? 40 : 15, gap = W0.dn ? 800 : 220, cap = Infinity;   // лише найкращі: глибина ідеальна + виразна ознака місця, не частіше ніж через gap
   const modes = fs.mode === 'both' ? ['rest', 'feed'] : [fs.mode];
   const here = waterFish(W0).keys;
   for (const key of fs.keys) for (const mode of modes) {
     if (all && !here.includes(key)) continue;           // у режимі «усі водойми» — лише підтверджена риба
     const sc = [];
-    for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= FISH_MIN) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
+    for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= FISH_MIN && (r.ds >= 0.85 && r.st >= 0.75 * Math.max(...Object.values(FW[key][mode])) || r.bonus >= 0.2)) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
     sc.sort((x, y) => y.sc - x.sc);
     const kept = [];
     const cellD = gap / 111320, grid = new Map();
@@ -1210,13 +1210,111 @@ function runFishOne(W0, fs, all) {
   }
   return out;
 }
+/* ---------- довідка по рибі: поведінка, погода, приманки (з відкритих джерел) ---------- */
+const GUIDE = {
+  pike: { t: [8, 17], time: 'світанок і перед заходом сонця; в холодній воді — увесь день',
+    good: 'падіння тиску перед дощем (жор), стабільна погода; найагресивніша восени при воді 10–12 °C',
+    bad: 'вода 18–22 °C — клює слабше, лише на зорях; сильний шторм припиняє клювання',
+    bait: 'блешні (коливалки, обертові), воблери, силікон, живець; восени — великі приманки біля дна',
+    col: 'холодна вода — яскраві «кислотні»; сонячні дні та початок осені — натуральні',
+    src: [['Коли клює щука (svitstyle)', 'https://www.svitstyle.com.ua/?p=33862'], ['Приманки на щуку восени (24 Канал)', 'https://24tv.ua/agro24/ru/primanki-na-shhuku-osenju-kak-rybachit-na-shhuku-pravilno-gde-lovit-rybu-agro-24_n2931983']] },
+  zander: { t: [8, 22], time: 'ранок і вечір; уночі виходить на мілини й коси',
+    good: 'спокійна погода, стабільний тиск; осінній жор перед холодами',
+    bad: 'різкі зміни погоди; мулисте дно — тримається твердого (пісок, черепашник, камінь, глина)',
+    bait: 'джиг: віброхвости й твістери 7–12 см, ступінчасте проведення з паузами біля дна (часто б\'є на падінні)',
+    col: 'за прозорістю води й освітленням: каламутна вода й похмуро — яскравіші, ясна вода й сонце — натуральні',
+    src: [['Як ловити судака: снасті й приманки (E1)', 'https://www.e1.ru/text/entertainment/2025/12/08/76158068/'], ['Ловля судака на джиг', 'https://poradu.pp.ua/tehnka-tehnologyi/print:page,1,14266-lovlya-sudaka-na-dzhig-tehnka-lovu-sudaka-na-dzhig.html']] },
+  perch: { t: [10, 22], time: 'великий — вранці (6–10) і ввечері до сутінків; дрібний — увесь день',
+    good: 'стабільний тиск, потепління; сонце або дрібний мрячний дощ',
+    bad: 'різкі зміни погоди; сильна спека — йде на глибину',
+    bait: 'дрібний силікон (віброхвости, твістери), мікроджиг, блешні, живець',
+    col: 'каламутна вода або сутінки — контрастні «кислотні» (лимонний, салатовий, помаранчевий)',
+    src: [['Як ловити окуня (Спортмастер, з фото)', 'https://www.sportmaster.ru/media/articles/kak-lovit-okunya/'], ['Окунь: снасті, техніка, приманки', 'https://weekend.rambler.ru/crazy-world/56620287-kak-lovit-okunya-snasti-sposoby-lovli-tehnika-mesta-obitaniya/']] },
+  white: { t: [12, 24], time: 'зранку; у спеку — вночі',
+    good: 'стабільна погода; лящ жирує через ~2 тижні після нересту і до сильної спеки',
+    bad: 'сильна спека вдень; у холодній воді — менше корму й ароматизаторів',
+    bait: 'фідер і поплавок: черв\'як, опариш, мотиль, перловка; прикормка з частинками',
+    col: 'прикормка: у холодній воді помірно і без надлишку ароматів',
+    src: [['Календар рибалки: лящ, плітка (Главред)', 'https://glavred.net/life/amp-kalendar-ribalki-na-listopad-u-yaki-dni-shukati-shchuku-ta-sudaka-10805705.html'], ['Ловля фідером навесні (з фото)', 'https://www.sportmaster.ru/media/articles/lovlya-na-fider-vesnoy/']] },
+  asp: { t: [12, 24], time: 'вдень (денний хижак); «котли» видно здалеку за чайками',
+    good: 'тепла сонячна погода; перекати з кам\'янистим дном і різким переходом на глибину',
+    bad: 'дуже обережний: шум, тінь від човна',
+    bait: 'кастмастер і пількери, поппери влітку, стрімери, раттліни; далекий закид',
+    col: 'переважно сріблясті блешні',
+    src: [['Найкращі блешні на жереха (з фото)', 'https://www.expertcen.ru/article/ratings/luchshie-blesny-na-zhereha.html'], ['Жерехові котли', 'https://cyclowiki.org/wiki/%D0%96%D0%B5%D1%80%D0%B5%D1%85%D0%BE%D0%B2%D1%8B%D0%B5_%D0%BA%D0%BE%D1%82%D0%BB%D1%8B']] },
+  catfish: { t: [18, 28], time: 'пізно ввечері й уночі до ранку; полює із засідки',
+    good: 'тепла вода (квок — краще від 20 °C); ями, корчі, бровки, затоплені дерева',
+    bad: 'похолодання; мілини',
+    bait: 'живець (плітка, карась, уклейка), шматки риби чи м\'яса, великий силікон; квок; плавне проведення без різких ривків',
+    col: '—',
+    src: [['Ловля сома на квок', 'https://www.fishingworldguide.com/ru/techniques/catfish-clonk'], ['Як ловити сома: снасті', 'https://poradu.pp.ua/krasa-zdorovya/print:page,1,14714-yak-loviti-soma-ribolovlya-na-soma-snast.html']] },
+  carp: { t: [12, 26], time: 'ранок і вечір; у спеку — ніч',
+    good: 'навесні — коли мілини прогріються до 10–12 °C; навітряний берег із теплою водою',
+    bad: 'після сильних опадів, різких змін погоди та сильної спеки',
+    bait: 'кукурудза, бойли, черв\'як, опариш, перловка, горох, тісто, картопля; восени — каші з борошна й круп',
+    col: 'аромати: навесні — часник; у червні — рослинні й солодкуваті',
+    src: [['На що клює короп (Вікна)', 'https://vikna.tv/styl-zhyttya/na-shho-klyuye-korop-najkrashhi-prymanky/'], ['Короп у червні (Главред)', 'https://glavred.net/life/amp-opytnye-rybaki-budut-zavidovat-kak-nalovit-goru-karpov-v-iyune-10770695.html']] },
+  crucian: { t: [10, 25], time: 'ранок — найкраще',
+    good: 'тепла стабільна погода, легкий вітер, невелика хмарність; літній дощ',
+    bad: 'північний чи східний вітер; гроза й різке падіння тиску; вода нижче 8 °C',
+    bait: 'черв\'як, кукурудза, мотиль, опариш, перловка; готова прикормка для карася',
+    col: 'тихо: карась лякається звуку човна й брязкоту',
+    src: [['Коли клює карась (Engage)', 'https://engage.org.ua/?p=19433'], ['На що клює карась улітку (Вікна)', 'https://vikna.tv/styl-zhyttya/podorozhi/na-shho-klyuye-karas-vlitku/']] },
+};
+const COLOR_RULE = 'Загальне правило кольору: похмуро або каламутна вода — світліші, помітніші; сонце й прозора вода — темніші, натуральні.';
+const COLOR_SRC = ['Як вибрати колір м\'яких приманок (Salmo)', 'https://salmo.by/info/techniques/kak_vybrat_tsvet_myagkikh_primanok'];
+
+/* ---------- погода й клювання сьогодні (Open-Meteo, без ключа) ---------- */
+let WX = null, WX_ERR = false;
+async function loadWx(w) {
+  const c = w.dn ? [48.6, 27.0] : w.c;
+  const key = c.map(v => v.toFixed(1)).join(','), cached = S.wx && S.wx[key];
+  if (cached && Date.now() - cached.at < 3 * 3600e3) return (WX = cached);
+  if (!navigator.onLine) return (WX = cached || null);
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${c[0]}&longitude=${c[1]}&current=temperature_2m,pressure_msl,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation&hourly=pressure_msl&daily=temperature_2m_mean&past_days=7&forecast_days=1&wind_speed_unit=ms&timezone=auto`;
+    const j = await (await fetch(u)).json(), cur = j.current, hp = j.hourly.pressure_msl, ht = j.hourly.time;
+    const nowI = ht.findIndex(t => t >= cur.time.slice(0, 13)) || hp.length - 1, p24 = hp[Math.max(0, nowI - 24)];
+    const tm = j.daily.temperature_2m_mean.filter(Number.isFinite), water = tm.slice(-7).reduce((a, b) => a + b, 0) / Math.max(1, tm.slice(-7).length);
+    WX = { at: Date.now(), t: cur.temperature_2m, p: cur.pressure_msl, dp: cur.pressure_msl - p24, wind: cur.wind_speed_10m, wdir: cur.wind_direction_10m, cloud: cur.cloud_cover, rain: cur.precipitation, water: Math.max(0, water) };
+    (S.wx ||= {})[key] = WX; saveS(); return WX;
+  } catch { WX_ERR = true; return (WX = cached || null); }
+}
+function bite(key, wx) {
+  const g = GUIDE[key]; if (!g || !wx) return null;
+  let s = 0; const why = [];
+  const w = wx.water;
+  if (w >= g.t[0] && w <= g.t[1]) { s += 2; why.push('вода в межах активності'); } else if (w < g.t[0] - 4 || w > g.t[1] + 4) { s -= 2; why.push(w < g.t[0] ? 'вода для неї холодна' : 'вода для неї тепла'); } else { why.push('вода на межі активності'); }
+  if (Math.abs(wx.dp) < 3) { s += 1; why.push('тиск стабільний'); }
+  else if (wx.dp <= -4) { if (key === 'pike') { s += 1; why.push('тиск падає — щука часто жирує перед дощем'); } else if (key === 'carp' || key === 'crucian') { s -= 2; why.push('тиск різко падає — мирна риба втрачає апетит'); } else { s -= 1; why.push('тиск різко падає'); } }
+  else if (wx.dp >= 4) { s -= 1; why.push('тиск різко росте'); }
+  if (wx.wind > 12) { s -= 2; why.push('сильний вітер/шторм'); } else if (wx.wind >= 1 && wx.wind <= 6) { s += 1; why.push('легкий вітер'); }
+  if (key === 'crucian' && wx.wind > 2 && ((wx.wdir >= 315 || wx.wdir <= 45) || (wx.wdir >= 45 && wx.wdir <= 135))) { s -= 1; why.push('північний/східний вітер — карась гірше клює'); }
+  if (wx.t >= 28 && ['carp', 'perch', 'white', 'pike'].includes(key)) { s -= 1; why.push('спека — краще на зорях або вночі'); }
+  const lvl = s >= 3 ? ['добре', '#2b8a3e'] : s >= 1 ? ['середньо', '#e67700'] : ['слабо', '#c92a2a'];
+  return { lvl: lvl[0], c: lvl[1], why: why.join(', ') };
+}
+function colorTip(wx) {
+  if (!wx) return COLOR_RULE;
+  const t = [];
+  if (wx.water < 10) t.push('вода холодна — яскраві «кислотні» кольори');
+  t.push(wx.cloud >= 70 ? 'похмуро — світліші, помітніші' : wx.cloud <= 30 ? 'сонячно — темніші, натуральні' : 'мінлива хмарність — пробуйте і натуральні, і яскраві');
+  return 'Колір сьогодні: ' + t.join('; ') + '. Каламутна вода — ще помітніші.';
+}
+function guideHtml(key) {
+  const g = GUIDE[key]; if (!g) return '';
+  return `<div class="note" style="margin-top:6px"><b>Коли:</b> ${esc(g.time)}<br><b>Добре:</b> ${esc(g.good)}<br><b>Погано:</b> ${esc(g.bad)}<br><b>На що:</b> ${esc(g.bait)}${g.col !== '—' ? `<br><b>Кольори:</b> ${esc(g.col)}` : ''}<br>${g.src.map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${esc(n)}</a>`).join(' · ')}</div>`;
+}
+
 function fishPopup(c, F) {
   const M = F[c.mode], ctr = lastPos || map.getCenter();
   const div = document.createElement('div'); div.className = 'dpop';
   div.innerHTML = `<b style="font-size:16px;color:${F.c}">${esc(F.n)}</b> · ${c.mode === 'feed' ? 'місце годування' : 'місце стоянки'}<br>Ймовірність: <b>${Math.round(c.sc * 100)}%</b><br>${esc(c.label)} · глибина ${fmt(c.d)} м ±${errPct(c.a, c.d, c.lat, c.lon)}%<br><span class="note">${esc(M.tip)}. ${fmtDist(map.distance(ctr, [c.lat, c.lon]))} від ${lastPos ? 'вас' : 'центру карти'}.</span><br>`;
   const g = document.createElement('button'); g.className = 'btn sm p'; g.textContent = 'Маршрут сюди'; g.onclick = () => { map.closePopup(); navTo(L.latLng(c.lat, c.lon), F.n + ' · ' + (c.mode === 'feed' ? 'годування' : 'стоянка')); };
+  const bt = bite(c.key, WX);
+  div.insertAdjacentHTML('beforeend', (bt ? `<div style="margin-top:6px">Клювання сьогодні: <b style="color:${bt.c}">${bt.lvl}</b> <span class="note">(${esc(bt.why)})</span></div>` : '') + guideHtml(c.key));
   div.appendChild(g); L.DomEvent.disableClickPropagation(div);
-  L.popup().setLatLng([c.lat, c.lon]).setContent(div).openOn(map);
+  L.popup({ maxWidth: 320 }).setLatLng([c.lat, c.lon]).setContent(div).openOn(map);
 }
 $('#bFish').onclick = () => {
   const fs = FS();
@@ -1225,11 +1323,12 @@ $('#bFish').onclick = () => {
   const pickAll = () => { fs.keys = [...waterFish(fishWater).keys]; };
   let firstTap = true;
   if (!fs.keys.length) pickAll();                     // вибір користувача не скидаємо
-  const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; if (!fs.keys.length) pickAll(); drawKeys(); apply(); });
+  const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; WX = null; loadWx(nw).then(() => drawWx?.()); const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; if (!fs.keys.length) pickAll(); drawKeys(); apply(); });
   sheet(`<div class="hd"><div><h2>Риба</h2><p class="note">Виберіть водойму й одну або кілька риб: на карті з'являться всі ймовірні місця їх стоянки й годування в цій водоймі.</p></div><button class="x" data-x aria-label="Закрити">×</button></div>
     ${wp.html}
     <div class="row"><button class="btn" id="fAll">${fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'}</button></div>
     <p class="note" id="fHere"></p>
+    <div id="fWx" class="note"></div>
     <div class="chips" id="fKeys"></div>
     <div class="seg3" id="fMode">${[['rest', 'Стоянки'], ['feed', 'Годування'], ['both', 'Усе']].map(([k, n]) => `<button data-m="${k}" aria-pressed="${fs.mode === k}">${n}</button>`).join('')}</div>
     <div class="row"><button class="btn" id="fClear">Прибрати з карти</button></div>
@@ -1256,6 +1355,15 @@ $('#bFish').onclick = () => {
     $('#fKeys').querySelector('[data-all]').onclick = () => { fs.keys = [...wf.keys]; firstTap = true; drawKeys(); apply(); };
   }
   drawKeys();
+  const drawWx = () => {
+    const el = $('#fWx'); if (!el) return; const wx = WX;
+    if (!wx) { el.innerHTML = navigator.onLine && !WX_ERR ? 'Завантажую погоду…' : 'Погода зараз недоступна. ' + esc(COLOR_RULE); return; }
+    const wf = waterFish(fishWater), dir = ['Пн', 'ПнСх', 'Сх', 'ПдСх', 'Пд', 'ПдЗх', 'Зх', 'ПнЗх'][Math.round(wx.wdir / 45) % 8];
+    el.innerHTML = `<h3 style="margin:8px 0 4px">Клювання сьогодні</h3>Повітря ${fmt(wx.t, 0)} °C · вода орієнтовно ${fmt(wx.water, 0)} °C · тиск ${fmt(wx.p * 0.75006, 0)} мм (${wx.dp >= 0 ? '+' : ''}${fmt(wx.dp * 0.75006, 1)} за добу) · вітер ${dir} ${fmt(wx.wind, 0)} м/с · хмарність ${fmt(wx.cloud, 0)}%<br>` +
+      wf.keys.map(k => { const b = bite(k, wx); return b ? `<span style="white-space:nowrap"><b>${esc(FISH[k].n.split(' (')[0])}</b>: <b style="color:${b.c}">${b.lvl}</b></span>` : ''; }).join(' · ') +
+      `<br>${esc(colorTip(wx))} <a href="${COLOR_SRC[1]}" target="_blank" rel="noopener">${esc(COLOR_SRC[0])}</a><br><span>Оцінка за правилами з відкритих джерел; температура води — орієнтовна (середня температура повітря за тиждень). Погода: Open-Meteo, оновлено ${new Date(wx.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}.</span>`;
+  };
+  loadWx(fishWater).then(drawWx); drawWx();
   $('#fAll').onclick = () => { fishAll = !fishAll; $('#fAll').textContent = fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'; if (fishAll) { fs.keys = Object.keys(FISH); map.fitBounds(L.latLngBounds(AREAS.map(a => a.LL)).pad(0.05)); } else pickAll(); drawKeys(); apply(); };
   $('#fMode').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { fs.mode = b.dataset.m; apply(); });
   $('#fClear').onclick = () => { fs.keys = []; apply(); };

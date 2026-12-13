@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.0';
+const VERSION = '8.2.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -466,7 +466,7 @@ map.on('moveend', () => { try { updWarn(); } catch {} });
 $('#legend').onclick = () => { S.show.legend = false; saveS(); drawLegend(); toast('Шкалу сховано. Увімкнути: «Карти → Шкала глибин»'); };
 
 /* ---------- підписи глибин на ізобатах (як на картах глибин) ---------- */
-map.createPane('isolbl', map.getPane('rotatePane')).style.zIndex = 360; map.getPane('isolbl').style.pointerEvents = 'none';
+map.createPane('isolbl', map.getPane('norotatePane')).style.zIndex = 610; map.getPane('isolbl').style.pointerEvents = 'none';
 const isoLblLayer = L.layerGroup().addTo(map);
 function drawIsoLabels() { clearTimeout(drawIsoLabels.t); drawIsoLabels.t = setTimeout(drawIsoLabelsNow, 150); }
 function drawIsoLabelsNow() {
@@ -486,7 +486,7 @@ function drawIsoLabelsNow() {
           const q = L.point(prev.x + dx * along / L0, prev.y + dy * along / L0), ll = map.unproject(q, z);
           if (!vb.contains(ll)) continue;
           const key = Math.floor(q.x / cell) + ',' + Math.floor(q.y / cell); if (used.has(key)) continue; used.add(key);
-          let ang = Math.atan2(dy, dx) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+          let ang = Math.atan2(dy, dx) * 180 / Math.PI + (map.getBearing ? map.getBearing() : 0); ang = ((ang + 540) % 360) - 180; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
           L.marker(ll, { pane: 'isolbl', interactive: false, keyboard: false, icon: L.divIcon({ className: 'isol', iconSize: [0, 0], html: `<span style="transform:translate(-50%,-50%) rotate(${ang.toFixed(0)}deg)">${t}</span>` }) }).addTo(isoLblLayer);
           if (++n > 180) return;
         }
@@ -513,6 +513,10 @@ function drawIsoLabelsNow() {
   }
 }
 map.on('moveend', drawIsoLabels);
+// растрові шари (глибини, детальні ділянки, рельєф) після повороту/зсуву ставимо на місце заново
+function resetOverlays() { for (const a of AREAS) for (const l of [a.relief, a.depthImg, ...(a.det || []).map(p => p.img)]) if (l && l._map) l._reset(); }
+map.on('rotate', () => { resetOverlays(); drawIsoLabels(); });
+map.on('moveend zoomend viewreset', resetOverlays);
 
 /* ---------- цифри глибин прямо на воді ---------- */
 const numLayer = L.layerGroup().addTo(map);

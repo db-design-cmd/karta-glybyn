@@ -1,5 +1,5 @@
 /* Service worker: застосунок і збережені фрагменти карти працюють без інтернету. */
-const SHELL = 'shell-v8.2.0';
+const SHELL = 'shell-v8.2.1';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/leaflet.js', 'vendor/leaflet-rotate.js', 'vendor/leaflet.css',
   'keys.json',

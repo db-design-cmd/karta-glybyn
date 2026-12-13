@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.1';
+const VERSION = '8.2.2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -433,6 +433,12 @@ function waterAt(lat, lon) {
 // водойма та пониження рівня в момент заміру (для малих водойм рівень задається пониженням)
 function waterMeta(lat, lon) { const w = waterAt(lat, lon); return w ? { water: w.id, drop: w.dn ? null : (S.drops[w.id] || 0) } : {}; }
 function dropOf(w) { return w.dn ? w.a.levelCfg.npu - w.a.level : (S.drops[w.id] || 0); }
+// водойма, яку зараз видно на карті (центр екрана): спершу та, що під центром, далі — найближча за межами
+function viewWater() {
+  const c = map.getCenter(), hit = waterAt(c.lat, c.lng); if (hit) return hit;
+  const dist = w => { const b = w.dn ? [w.a.bounds.w, w.a.bounds.s, w.a.bounds.e, w.a.bounds.n] : w.bb; if (!b) return map.distance(c, w.c); const la = Math.max(b[1], Math.min(b[3], c.lat)), lo = Math.max(b[0], Math.min(b[2], c.lng)); return map.distance(c, [la, lo]) + (w.dn ? 0 : 1); };
+  let best = null, bd = 1e12; for (const w of WATERS()) { if (!w.dn && w.ha < 1) continue; const d = dist(w); if (d < bd) { bd = d; best = w; } } return best;
+}
 function curWater() { const p = lastPos || map.getCenter(); return waterAt(p.lat, p.lng) || WATERS().map(w => ({ w, d: map.distance(p, w.c) })).sort((a, b) => a.d - b.d)[0]?.w; }
 function waterPicker(sel, onPick) {
   const list = WATERS().filter(w => w.dn || w.ha >= 10 || !/^водойма \(/.test(w.n)).sort((a, b) => (b.dn ? 1e9 : b.ha) - (a.dn ? 1e9 : a.ha));
@@ -1196,11 +1202,12 @@ function fishPopup(c, F) {
   L.popup().setLatLng([c.lat, c.lon]).setContent(div).openOn(map);
 }
 $('#bFish').onclick = () => {
-  const fs = FS(); fishWater = fishWater || curWater();
-  // за замовчуванням — уся риба, що ловиться у вибраній водоймі
+  const fs = FS();
+  // водойма — та, яку зараз видно на карті (а не обрана колись раніше)
+  if (!fishAll) fishWater = viewWater() || fishWater;
   const pickAll = () => { fs.keys = [...waterFish(fishWater).keys]; };
-  if (!fs.keys.length || !fs.keys.some(k => waterFish(fishWater).keys.includes(k))) pickAll();
-  const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; pickAll(); drawKeys(); apply(); });
+  if (!fs.keys.length) pickAll();                     // вибір користувача не скидаємо
+  const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; if (!fs.keys.length) pickAll(); drawKeys(); apply(); });
   sheet(`<div class="hd"><div><h2>Риба</h2><p class="note">Виберіть водойму й одну або кілька риб: на карті з'являться всі ймовірні місця їх стоянки й годування в цій водоймі.</p></div><button class="x" data-x aria-label="Закрити">×</button></div>
     ${wp.html}
     <div class="row"><button class="btn" id="fAll">${fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'}</button></div>
@@ -1222,7 +1229,12 @@ $('#bFish').onclick = () => {
     const wf = waterFish(fishWater);
     $('#fHere').innerHTML = `<b>Тут ловиться:</b> ${wf.keys.map(k => FISH[k].n.toLowerCase()).join(', ')}.<br>${esc(wf.src)}`;
     $('#fKeys').innerHTML = `<button class="chip b" data-all="1">Уся риба</button>` + Object.keys(FISH).map(k => { const f = FISH[k], here = wf.keys.includes(k); return `<button class="chip b" data-fish="${k}" aria-pressed="${fs.keys.includes(k)}"><i style="background:${f.c}"></i>${f.n}${here ? '' : ' <span class="note">(не підтверджено тут)</span>'}</button>`; }).join('');
-    $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.onclick = () => { const k = b.dataset.fish; fs.keys = fs.keys.includes(k) ? fs.keys.filter(x => x !== k) : [...fs.keys, k]; apply(); });
+    $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.onclick = () => {
+      const k = b.dataset.fish, allOn = wf.keys.every(x => fs.keys.includes(x));
+      // якщо увімкнено всю рибу — натискання вибирає лише цю рибу; далі — додає/прибирає
+      fs.keys = allOn ? [k] : fs.keys.includes(k) ? fs.keys.filter(x => x !== k) : [...fs.keys, k];
+      drawKeys(); apply();
+    });
     $('#fKeys').querySelector('[data-all]').onclick = () => { const all = Object.keys(FISH); fs.keys = all.every(k => fs.keys.includes(k)) ? [] : [...all]; apply(); };
   }
   drawKeys();

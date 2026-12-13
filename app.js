@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.0.0';
+const VERSION = '8.0.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -11,7 +11,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 let DK = null;
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function getBuf(u) {
-  const r = await fetch(u + '.x'); if (!r.ok) throw new Error('nofile ' + u);
+  const r = await fetch(u + '.x?v=' + VERSION); if (!r.ok) throw new Error('nofile ' + u);
   const b = new Uint8Array(await r.arrayBuffer());
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, DK, b.slice(12));
 }

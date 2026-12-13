@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.2';
+const VERSION = '8.2.3';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1206,6 +1206,7 @@ $('#bFish').onclick = () => {
   // водойма — та, яку зараз видно на карті (а не обрана колись раніше)
   if (!fishAll) fishWater = viewWater() || fishWater;
   const pickAll = () => { fs.keys = [...waterFish(fishWater).keys]; };
+  let firstTap = true;
   if (!fs.keys.length) pickAll();                     // вибір користувача не скидаємо
   const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; if (!fs.keys.length) pickAll(); drawKeys(); apply(); });
   sheet(`<div class="hd"><div><h2>Риба</h2><p class="note">Виберіть водойму й одну або кілька риб: на карті з'являться всі ймовірні місця їх стоянки й годування в цій водоймі.</p></div><button class="x" data-x aria-label="Закрити">×</button></div>
@@ -1230,12 +1231,12 @@ $('#bFish').onclick = () => {
     $('#fHere').innerHTML = `<b>Тут ловиться:</b> ${wf.keys.map(k => FISH[k].n.toLowerCase()).join(', ')}.<br>${esc(wf.src)}`;
     $('#fKeys').innerHTML = `<button class="chip b" data-all="1">Уся риба</button>` + Object.keys(FISH).map(k => { const f = FISH[k], here = wf.keys.includes(k); return `<button class="chip b" data-fish="${k}" aria-pressed="${fs.keys.includes(k)}"><i style="background:${f.c}"></i>${f.n}${here ? '' : ' <span class="note">(не підтверджено тут)</span>'}</button>`; }).join('');
     $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.onclick = () => {
-      const k = b.dataset.fish, allOn = wf.keys.every(x => fs.keys.includes(x));
-      // якщо увімкнено всю рибу — натискання вибирає лише цю рибу; далі — додає/прибирає
-      fs.keys = allOn ? [k] : fs.keys.includes(k) ? fs.keys.filter(x => x !== k) : [...fs.keys, k];
+      const k = b.dataset.fish;
+      // перше натискання після відкриття панелі — лише ця риба; наступні — додають або прибирають
+      fs.keys = firstTap ? [k] : fs.keys.includes(k) ? fs.keys.filter(x => x !== k) : [...fs.keys, k]; firstTap = false;
       drawKeys(); apply();
     });
-    $('#fKeys').querySelector('[data-all]').onclick = () => { const all = Object.keys(FISH); fs.keys = all.every(k => fs.keys.includes(k)) ? [] : [...all]; apply(); };
+    $('#fKeys').querySelector('[data-all]').onclick = () => { fs.keys = [...wf.keys]; firstTap = true; drawKeys(); apply(); };
   }
   drawKeys();
   $('#fAll').onclick = () => { fishAll = !fishAll; $('#fAll').textContent = fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'; if (fishAll) { fs.keys = Object.keys(FISH); map.fitBounds(L.latLngBounds(AREAS.map(a => a.LL)).pad(0.05)); } else pickAll(); drawKeys(); apply(); };

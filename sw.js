@@ -1,9 +1,9 @@
 /* Service worker: застосунок і збережені фрагменти карти працюють без інтернету. */
-const SHELL = 'shell-v7.1.0';
+const SHELL = 'shell-v8.0.0';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'vendor/leaflet.js', 'vendor/leaflet-rotate.js', 'vendor/leaflet.css',
   'keys.json',
-  'data/areas.json.x', 'data/places.json.x', 'data/roads.json.x', 'data/dnister/meta.json.x', 'data/dnister/dno.png.x', 'data/dnister/relief.jpg.x', 'data/dnister/izobaty.json.x', 'data/bug/relief.jpg.x', 'data/bug/zony.json.x', 'data/bug/waters.json.x', 'data/dnister/rel.json.x', 'data/bug/rel.json.x', 'data/sat_tiles.json.x', 'data/spots.json.x', 'data/hab.json.x', 'data/reg.json.x'];
+  'data/areas.json.x', 'data/places.json.x', 'data/roads.json.x', 'data/dnister/meta.json.x', 'data/dnister/dno.png.x', 'data/dnister/relief.jpg.x', 'data/dnister/izobaty.json.x', 'data/bug/relief.jpg.x', 'data/bug/zony.json.x', 'data/bug/waters.json.x', 'data/dnister/rel.json.x', 'data/bug/rel.json.x', 'data/sat_tiles.json.x', 'data/spots.json.x', 'data/hab.json.x', 'data/reg.json.x', 'data/dnister/detail.json.x', 'data/dnister/izobaty_det.json.x', 'data/dnister/det0.png.x', 'data/dnister/det1.png.x', 'data/dnister/det2.png.x', 'data/dnister/det3.png.x'];
 const TILE_HOSTS = ['server.arcgisonline.com'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

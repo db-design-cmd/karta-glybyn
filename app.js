@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '7.1.0';
+const VERSION = '8.0.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -77,13 +77,14 @@ const MT = {
 };
 const ALLMT = () => Object.fromEntries(Object.keys(MT).map(k => [k, true]));
 const PAL = {
+  chart:    { name: 'Як на картах глибин (плавна)', smooth: [[0, '#e11400'], [2, '#eb3200'], [4, '#f56400'], [6, '#fa8c00'], [8, '#faaa14'], [10, '#f8c332'], [12, '#f5d264'], [14, '#f3e196'], [16, '#f0ebb9'], [18, '#ebf2d7'], [20, '#d7f0eb'], [22, '#bee6f5'], [25, '#a0cdf5'], [28, '#82aff0'], [31, '#6496f0'], [34, '#3c78eb'], [37, '#1e5ae1'], [40, '#0f41d2'], [45, '#0a2daa'], [55, '#051978']] },
   lowrance: { name: 'Ехолот (Lowrance)', c: ['#d9230f', '#f2541b', '#f7931e', '#fcc419', '#e9e93a', '#a9e34b', '#51cf66', '#20c997', '#22b8cf', '#4dabf7', '#339af0', '#1c7ed6', '#1864ab', '#3b5bdb', '#364fc7', '#2b2a8c'] },
   blue:     { name: 'Синя', c: ['#e3f5fa', '#c5e8f3', '#a3d7ea', '#7fc4df', '#5bb0d2', '#3f99c2', '#2b82b0', '#1e6c9c', '#155886', '#0e4670', '#09355a', '#062646'] },
   warm:     { name: 'Помаранчево-червона', c: ['#fff3bf', '#ffe066', '#fcc419', '#fab005', '#fd7e14', '#f76707', '#e8590c', '#e03131', '#c92a2a', '#a61e4d', '#862e9c', '#5f3dc4'] },
   rainbow:  { name: 'Веселка', c: ['#e64980', '#f03e3e', '#fd7e14', '#fab005', '#94d82d', '#40c057', '#12b886', '#15aabf', '#228be6', '#4c6ef5', '#7048e8', '#ae3ec9'] },
 };
 const DEF_SHOW = () => ({ areas: {}, depth: true, iso: true, roads: true, places: true, poi: true, rus: true, brov: true, pits: true, legend: false, dnums: true, marks: ALLMT() });
-const S = { water: true, drops: {}, levels: {}, base: 'sat', pal: 'lowrance', view: null, satZ: 0, show: DEF_SHOW() };
+const S = { water: true, drops: {}, levels: {}, base: 'sat', pal: 'chart', palV: 2, view: null, satZ: 0, show: DEF_SHOW() };
 const saveS = () => db.set('settings', S).catch(() => {});
 
 /* ---------- карта ---------- */
@@ -123,7 +124,11 @@ let baseLayer = null;
 
 /* ---------- кольори глибин (смуги, як на ехолоті) ---------- */
 const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-function bandColors(bands) { const p = PAL[S.pal] || PAL.lowrance, n = bands.length; return bands.map((_, i) => p.c[Math.round(i * (p.c.length - 1) / Math.max(1, n - 1))]); }
+function bandColors(bands) { const p = PAL[S.pal] || PAL.chart, n = bands.length; if (p.smooth) return bands.map((b, i) => rgbHex(smoothCol(p, i + 1 < n ? (b + bands[i + 1]) / 2 : b + 2))); return bands.map((_, i) => p.c[Math.round(i * (p.c.length - 1) / Math.max(1, n - 1))]); }
+const rgbHex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+function smoothCol(p, d) { const st = p.smooth; if (d <= st[0][0]) return hex(st[0][1]); for (let i = 1; i < st.length; i++) if (d <= st[i][0]) { const [d0, c0] = st[i - 1], [d1, c1] = st[i], t = (d - d0) / (d1 - d0), a = hex(c0), b = hex(c1); return a.map((v, k) => v + (b[k] - v) * t); } return hex(st[st.length - 1][1]); }
+// колір для будь-якої глибини: плавна палітра або смуги
+function depthLUT(bands) { const p = PAL[S.pal] || PAL.chart, L = new Uint8ClampedArray(801 * 3); if (p.smooth) { for (let i = 0; i <= 800; i++) L.set(smoothCol(p, i / 10), i * 3); } else { const cols = bandColors(bands).map(hex); for (let i = 0; i <= 800; i++) L.set(cols[bandOf(bands, i / 10)], i * 3); } return L; }
 function bandOf(bands, d) { let i = 0; while (i + 1 < bands.length && d >= bands[i + 1]) i++; return i; }
 
 /* ---------- водойми ---------- */
@@ -150,6 +155,20 @@ class Area {
       this.dno = new Float32Array(this.W * this.H);
       this.wn = new Float32Array(this.W * this.H);
       for (let i = 0, j = 0; i < this.dno.length; i++, j += 4) { const w = px[j + 2]; this.dno[i] = w > 0 ? (px[j] * 256 + px[j + 1]) / 10 + 40 : NaN; this.wn[i] = w > 0 ? 70 + w / 5 : 0; }
+      this.pm = (this.bounds.e - this.bounds.w) / this.W * 111320 * Math.cos((this.bounds.n + this.bounds.s) / 2 * Math.PI / 180);
+      // детальні растри (~6 м) там, де є детальні карти глибин
+      this.det = [];
+      try {
+        for (const d of await getJSON(base + 'detail.json')) {
+          const im = await loadImg(base + d.id + '.png'), c = document.createElement('canvas'); c.width = d.w; c.height = d.h;
+          const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); const px = g.getImageData(0, 0, d.w, d.h).data;
+          const dn = new Float32Array(d.w * d.h); for (let i = 0, j = 0; i < dn.length; i++, j += 4) dn[i] = px[j + 2] > 0 ? (px[j] * 256 + px[j + 1]) / 10 + 40 : NaN;
+          const p = { ...d, dno: dn, W: d.w, H: d.h, LL: L.latLngBounds([d.bounds.s, d.bounds.w], [d.bounds.n, d.bounds.e]), mN: merc(d.bounds.n), mS: merc(d.bounds.s) };
+          p.pm = (d.bounds.e - d.bounds.w) / d.w * 111320 * Math.cos((d.bounds.n + d.bounds.s) / 2 * Math.PI / 180);
+          this.det.push(p);
+        }
+        this.isoD = L.geoJSON(await getJSON(base + 'izobaty_det.json'), { renderer: isoRenderer, interactive: false, style: f => this.isoStyle(f, true) });
+      } catch (e) { this.det = this.det || []; }
       this.iso = L.geoJSON(await getJSON(base + 'izobaty.json'), { renderer: isoRenderer, interactive: false, style: f => this.isoStyle(f) });
     } else {
       const z = await getJSON(base + 'zony.json');
@@ -164,7 +183,9 @@ class Area {
     const cols = bandColors(this.bands), p = f.properties, drop = S.drops[p.w] || 0, base = p.d - drop, k = (this.cKw && this.cKw[p.w]) || 1;
     const wet = (p.d + 0.25) * k - drop; if (!(wet > 0)) return { fillOpacity: 0, opacity: 0, weight: 0 };
     const dd = Math.max(0, wet - 0.25);
-    return { fillColor: cols[bandOf(this.bands, dd + 0.01)], fillOpacity: 0.9, color: '#0b2233', weight: base === 0 ? 0.8 : 0.4, opacity: base === 0 ? 0.7 : 0.3 };
+    const P = PAL[S.pal] || PAL.chart, bi = bandOf(this.bands, p.d + 0.01), bw = (this.bands[bi + 1] ?? p.d + 1) - this.bands[bi];
+    const fc = P.smooth ? rgbHex(smoothCol(P, dd + bw * k / 2)) : cols[bandOf(this.bands, dd + 0.01)];
+    return { fillColor: fc, fillOpacity: 0.92, color: '#111', weight: base === 0 ? 0.9 : 0.6, opacity: base === 0 ? 0.75 : 0.55 };
   }
   buildRel() {
     this.relL = { rus: L.layerGroup(), brov: L.layerGroup(), sch: L.layerGroup(), pits: L.layerGroup() };
@@ -179,7 +200,7 @@ class Area {
       } else {
         const [x, y] = g.coordinates, p = f.properties;
         const mk = L.marker([y, x], { icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="pitm"></div>' }) }).addTo(this.relL.pits);
-        mk.on('click', () => { const d = this.depthAt(y, x); L.popup().setLatLng([y, x]).setContent(`<div class="dpop"><b>Ймовірна яма</b>${Number.isFinite(d) ? ' ≈ ' + fmt(d) + ' м ±' + errPct(this, d) + '%' : ''}<br><span class="note">${esc(p.why)}. Розраховано, перевірте ехолотом.</span></div>`).openOn(map); });
+        mk.on('click', () => { const d = this.depthAt(y, x); L.popup().setLatLng([y, x]).setContent(`<div class="dpop"><b>Ймовірна яма</b>${Number.isFinite(d) ? ' ≈ ' + fmt(d) + ' м ±' + errPct(this, d, y, x) + '%' : ''}<br><span class="note">${esc(p.why)}. Розраховано, перевірте ехолотом.</span></div>`).openOn(map); });
       }
     }
   }
@@ -202,7 +223,17 @@ class Area {
     this._w = w;
     return Number.isFinite(best) ? best + 0.25 - (S.drops[w] || 0) : NaN;
   }
-  isoStyle(f) {
+  isoStyle(f, det) {
+    if (det) {
+      const d = this.level - f.properties.e, zm = map.getZoom(); if (d < 0.4) return { opacity: 0, weight: 0 };
+      const near = (v, k) => Math.abs(v / k - Math.round(v / k)) < 0.03, major = near(d, 5);
+      if (!(zm >= 16 || near(d, zm >= 15 ? 1 : 2.5))) return { opacity: 0, weight: 0 };
+      return { color: '#111', weight: major ? 1.3 : 0.6, opacity: major ? 0.85 : 0.55 };
+    }
+    if (this.det?.length) {
+      if (f._inDet === undefined) { const c = f.geometry.coordinates, q = c[c.length >> 1]; f._inDet = this.det.some(p => p.LL.contains([q[1], q[0]]) && this.detAt(q[1], q[0]) === this.detAt(q[1], q[0])); }
+      if (f._inDet) return { opacity: 0, weight: 0 };
+    }
     if (this.cK) {
       if (f._kv !== this.cVer) { const c = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates; let m = 0; for (const l of c) for (const q of [l[0], l[l.length >> 1], l[l.length - 1]]) m = Math.max(m, Math.abs(this.kAt(q[1], q[0]) - 1)); f._k = m; f._kv = this.cVer; }
       if (f._k > 0.04) return { opacity: 0, weight: 0 };
@@ -218,24 +249,61 @@ class Area {
     if (this.kind !== 'raster') return;
     const W = this.W, H = this.H, c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'), im = g.createImageData(W, H), a = im.data, lvl = this.level, npu = this.levelCfg.npu, corr = this.corr || new Map();
-    const cols = bandColors(this.bands).map(hex), LUT = new Uint8ClampedArray(801 * 3);
-    for (let i = 0; i <= 800; i++) LUT.set(cols[bandOf(this.bands, i / 10)], i * 3);
+    const LUT = depthLUT(this.bands), dno = this.dno, inv2pm = 1 / (2 * (this.pm || 25));
     const K = this.cK, gw = this.cGW, st = this.cStep || 8;
+    // під детальними шарами основну сітку не малюємо там, де детальна карта показує сушу
+    const hide = this.det?.length ? new Uint8Array(W * H) : null;
+    for (const p of this.det || []) {
+      const x0 = Math.max(0, Math.floor((p.bounds.w - this.bounds.w) / (this.bounds.e - this.bounds.w) * W)), x1 = Math.min(W - 1, Math.ceil((p.bounds.e - this.bounds.w) / (this.bounds.e - this.bounds.w) * W));
+      const y0 = Math.max(0, Math.floor((this.mN - p.mN) / (this.mN - this.mS) * H)), y1 = Math.min(H - 1, Math.ceil((this.mN - p.mS) / (this.mN - this.mS) * H));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const lon = this.bounds.w + (x + 0.5) / W * (this.bounds.e - this.bounds.w), my = this.mN - (y + 0.5) / H * (this.mN - this.mS);
+        const px = Math.floor((lon - p.bounds.w) / (p.bounds.e - p.bounds.w) * p.W), py = Math.floor((p.mN - my) / (p.mN - p.mS) * p.H);
+        if (px >= 0 && py >= 0 && px < p.W && py < p.H) hide[y * W + x] = 1;
+      }
+    }
     for (let y = 0, i = 0; y < H; y++) {
       const gy = y / st, y0 = gy | 0, fy = gy - y0;
       for (let x = 0; x < W; x++, i++) {
         let b = this.dno[i]; const wl = Math.max(lvl, this.wn[i]); if (!(b < wl + 3)) continue;
+        if (hide && hide[i]) continue;
         if (K) { const S0 = Math.max(npu, this.wn[i]), D0 = S0 - b; if (D0 > 0) { const gx = x / st, x0 = gx | 0, fx = gx - x0, r0 = y0 * gw + x0, r1 = r0 + gw; const k = (K[r0] * (1 - fx) + K[r0 + 1] * fx) * (1 - fy) + (K[r1] * (1 - fx) + K[r1 + 1] * fx) * fy; b = S0 - Math.max(0.1, D0 * k + (corr.get(i) || 0)); } }
         if (!(b < wl)) continue;
         const k = Math.min(800, Math.floor((wl - b) * 10)) * 3, j = i * 4;
-        a[j] = LUT[k]; a[j + 1] = LUT[k + 1]; a[j + 2] = LUT[k + 2]; a[j + 3] = 225;
+        // затінення крутих підводних схилів (як на картах глибин)
+        const bl = dno[i - 1], br = dno[i + 1], bu = dno[i - W], bd = dno[i + W];
+        const sl = (bl === bl && br === br && bu === bu && bd === bd) ? Math.hypot(br - bl, bd - bu) * inv2pm : 0, sh = 1 - Math.min(0.45, sl * 1.1);
+        a[j] = LUT[k] * sh; a[j + 1] = LUT[k + 1] * sh; a[j + 2] = LUT[k + 2] * sh; a[j + 3] = 230;
       }
     }
     g.putImageData(im, 0, 0);
     const url = URL.createObjectURL(await new Promise(r => c.toBlob(r, 'image/png')));
     if (this.depthImg) { const old = this.depthImg._url; this.depthImg.setUrl(url); setTimeout(() => URL.revokeObjectURL(old), 3000); }
     else this.depthImg = L.imageOverlay(url, this.LL, { pane: 'depth', interactive: false });
-    this.iso?.setStyle(f => this.isoStyle(f));
+    for (const p of this.det || []) await this.renderDet(p, LUT, lvl, npu, corr);
+    this.iso?.setStyle(f => this.isoStyle(f)); this.isoD?.setStyle(f => this.isoStyle(f, true));
+  }
+  async renderDet(p, LUT, lvl, npu, corr) {
+    const c = document.createElement('canvas'); c.width = p.W; c.height = p.H;
+    const g = c.getContext('2d'), im = g.createImageData(p.W, p.H), a = im.data, dno = p.dno, W = p.W, inv2pm = 1 / (2 * p.pm);
+    const K = this.cK, gw = this.cGW, st = this.cStep || 8;
+    const mx = new Float32Array(p.W), my = new Float32Array(p.H);
+    for (let x = 0; x < p.W; x++) mx[x] = (p.bounds.w + (x + 0.5) / p.W * (p.bounds.e - p.bounds.w) - this.bounds.w) / (this.bounds.e - this.bounds.w) * this.W;
+    for (let y = 0; y < p.H; y++) my[y] = (this.mN - (p.mN - (y + 0.5) / p.H * (p.mN - p.mS))) / (this.mN - this.mS) * this.H;
+    for (let y = 0, i = 0; y < p.H; y++) for (let x = 0; x < W; x++, i++) {
+      let b = dno[i]; if (b !== b) continue;
+      const X = mx[x], Y = my[y], mi = Math.floor(Y) * this.W + Math.floor(X), wn = this.wn[mi] || 0, wl = Math.max(lvl, wn), S0 = Math.max(npu, wn);
+      if (K) { const D0 = S0 - b; if (D0 > 0) { const gx = X / st, gy = Y / st, x0 = gx | 0, y0 = gy | 0, fx = gx - x0, fy = gy - y0, r0 = y0 * gw + x0, r1 = r0 + gw; const k = (K[r0] * (1 - fx) + K[r0 + 1] * fx) * (1 - fy) + (K[r1] * (1 - fx) + K[r1 + 1] * fx) * fy; b = S0 - Math.max(0.1, D0 * k + (corr.get(mi) || 0)); } }
+      if (!(b < wl)) continue;
+      const k = Math.min(800, Math.floor((wl - b) * 10)) * 3, j = i * 4;
+      const bl = dno[i - 1], br = dno[i + 1], bu = dno[i - W], bd = dno[i + W];
+      const sl = (bl === bl && br === br && bu === bu && bd === bd) ? Math.hypot(br - bl, bd - bu) * inv2pm : 0, sh = 1 - Math.min(0.32, sl * 0.45);
+      a[j] = LUT[k] * sh; a[j + 1] = LUT[k + 1] * sh; a[j + 2] = LUT[k + 2] * sh; a[j + 3] = 240;
+    }
+    g.putImageData(im, 0, 0);
+    const url = URL.createObjectURL(await new Promise(r => c.toBlob(r, 'image/png')));
+    if (p.img) { const old = p.img._url; p.img.setUrl(url); setTimeout(() => URL.revokeObjectURL(old), 3000); }
+    else { p.img = L.imageOverlay(url, p.LL, { pane: 'depth', interactive: false }); p.img.on('load', () => { const el = p.img.getElement(); if (el) el.style.zIndex = 2; }); }
   }
   recolor() { this.bandLayer?.setStyle(f => this.bandStyle(f)); return this.render(); }
   // ---- уточнення карти за замірами ехолота ----
@@ -306,9 +374,22 @@ class Area {
       this.cLoc = own.map(o => ({ ...o, res: o.D0t - o.D0m * (this.cKw[o.w] || 1) }));
     }
   }
+  detAt(lat, lon) {
+    for (const p of this.det || []) {
+      if (!p.LL.contains([lat, lon])) continue;
+      let x = (lon - p.bounds.w) / (p.bounds.e - p.bounds.w) * p.W - 0.5, y = (p.mN - merc(lat)) / (p.mN - p.mS) * p.H - 0.5;
+      const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0; let s = 0, w = 0;
+      for (const [dx, dy, k] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]]) {
+        const xx = x0 + dx, yy = y0 + dy; if (xx < 0 || yy < 0 || xx >= p.W || yy >= p.H) continue;
+        const v = p.dno[yy * p.W + xx]; if (v === v) { s += v * k; w += k; }
+      }
+      if (w > 0.25) return s / w;
+    }
+    return NaN;
+  }
   depthAt(lat, lon) {
     if (this.kind === 'raster') {
-      const b = this.bottomAt(lat, lon); if (!Number.isFinite(b) || !this.LL.contains([lat, lon])) return NaN;
+      const bd = this.detAt(lat, lon), b = bd === bd && this.LL.contains([lat, lon]) ? bd : this.bottomAt(lat, lon); if (!Number.isFinite(b) || !this.LL.contains([lat, lon])) return NaN;
       const [x, y] = this.toPx(lat, lon), wn = this.wn[Math.floor(y) * this.W + Math.floor(x)] || 0, S0 = Math.max(this.levelCfg.npu, wn), D0 = S0 - b;
       return Math.max(this.level, wn) - (S0 - this.corrD0(lat, lon, D0));
     }
@@ -316,13 +397,13 @@ class Area {
     const w = this._w, drop = S.drops[w] || 0; return this.corrD0(lat, lon, d + drop, w) - drop;
   }
   setVisible(on) {
-    const lys = [this.relief, this.depthImg, this.bandLayer].filter(Boolean);
+    const lys = [this.relief, this.depthImg, this.bandLayer, ...(this.det || []).map(p => p.img)].filter(Boolean);
     for (const l of lys) { if (on && S.show.depth || (on && l === this.relief)) l.addTo(map); else map.removeLayer(l); }
     const z = map.getZoom();
     for (const [k, l, zmin] of [['rus', this.relL.rus, 11], ['brov', this.relL.brov, 13], ['brov', this.relL.sch, 14], ['pits', this.relL.pits, 13]]) {
       const want = on && S.show[k] && z >= zmin; if (want && !map.hasLayer(l)) l.addTo(map); if (!want && map.hasLayer(l)) map.removeLayer(l);
     }
-    if (this.iso) { const want = on && S.show.depth && S.show.iso && map.getZoom() >= 13; if (want && !map.hasLayer(this.iso)) this.iso.addTo(map); if (!want && map.hasLayer(this.iso)) map.removeLayer(this.iso); }
+    for (const [l, zmin] of [[this.iso, 13], [this.isoD, 14]]) { if (!l) continue; const want = on && S.show.depth && S.show.iso && z >= zmin; if (want && !map.hasLayer(l)) l.addTo(map); if (!want && map.hasLayer(l)) map.removeLayer(l); }
   }
 }
 function bbox(g) { let a = [180, 90, -180, -90]; const walk = c => typeof c[0] === 'number' ? (a = [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[0]), Math.max(a[3], c[1])]) : c.forEach(walk); walk(g.coordinates); return a; }
@@ -330,7 +411,7 @@ function inRing(r, x, y) { let o = false; for (let i = 0, j = r.length - 1; i < 
 function inPoly(p, x, y) { if (!inRing(p[0], x, y)) return false; for (let k = 1; k < p.length; k++) if (inRing(p[k], x, y)) return false; return true; }
 
 const areaAt = (lat, lon) => AREAS.find(a => S.show.areas[a.id] !== false && Number.isFinite(a.modelDepth(lat, lon)));
-function depthAt(lat, lon) { const a = areaAt(lat, lon); return a ? { d: a.depthAt(lat, lon), a } : null; }
+function depthAt(lat, lon) { const a = areaAt(lat, lon); return a ? { d: a.depthAt(lat, lon), a, lat, lon } : null; }
 // окремі водойми: Дністровське водосховище + водойми Бугу
 function WATERS() {
   const out = [];
@@ -360,27 +441,80 @@ function flyToWater(w) {
   toast(w.n);
 }
 // оцінка похибки розрахункової глибини у відсотках (див. «Про карту»)
-function errPct(a, d) { if (a.kind !== 'raster') return 50; return d < 5 ? 40 : d < 10 ? 30 : d < 20 ? 20 : d < 35 ? 15 : 10; }
-const dTxt = r => (r.d < 0.3 ? 'мілко' : '≈ ' + fmt(r.d) + ' м') + (r.d >= 0.3 ? ' ±' + errPct(r.a, r.d) + '%' : '');
-function refreshAreas() { for (const a of AREAS) a.setVisible(S.show.areas[a.id] !== false && S.water !== false); drawLegend(); updateHere(); drawNums(); }
-map.on('zoomend', () => { refreshAreas(); for (const a of AREAS) a.iso?.setStyle(f => a.isoStyle(f)); });
+function errPct(a, d, lat, lon) { if (a.kind !== 'raster') return 50; if (lat !== undefined && a.detAt) { const b = a.detAt(lat, lon); if (b === b) return Math.max(4, Math.round(120 / Math.max(d, 1))); } return d < 5 ? 40 : d < 10 ? 30 : d < 20 ? 20 : d < 35 ? 15 : 10; }
+const dTxt = r => (r.d < 0.3 ? 'мілко' : '≈ ' + fmt(r.d) + ' м') + (r.d >= 0.3 ? ' ±' + errPct(r.a, r.d, r.lat, r.lon) + '%' : '');
+function refreshAreas() { for (const a of AREAS) a.setVisible(S.show.areas[a.id] !== false && S.water !== false); drawLegend(); updateHere(); drawNums(); drawIsoLabels(); }
+map.on('zoomend', () => { refreshAreas(); for (const a of AREAS) { a.iso?.setStyle(f => a.isoStyle(f)); a.isoD?.setStyle(f => a.isoStyle(f, true)); } });
 
 function legendArea() { const c = map.getCenter(); return AREAS.find(a => a.LL.contains(c)) || AREAS[0]; }
 function drawLegend() {
   const a = legendArea(), el = $('#legend');
   el.classList.toggle('hide', !S.show.depth || !a || !S.show.legend);
   if (!a) return;
+  const p = PAL[S.pal] || PAL.chart;
+  if (p.smooth) { const mx = a.kind === 'raster' ? 45 : 8, st = mx > 10 ? [0, 3, 6, 10, 15, 20, 25, 30, 35, 40, 45] : [0, 1, 2, 3, 4, 5, 6, 7, 8]; el.innerHTML = st.map(b => `<div><i style="background:${rgbHex(smoothCol(p, b))}"></i>${fmt(b, 0)}</div>`).join('') + '<div class="lu">м</div>'; return; }
   const cols = bandColors(a.bands);
   el.innerHTML = a.bands.map((b, i) => `<div><i style="background:${cols[i]}"></i>${fmt(b, b % 1 ? 1 : 0)}${i === a.bands.length - 1 ? '+' : ''}</div>`).join('') + '<div class="lu">м</div>';
 }
 map.on('moveend', drawLegend);
+function updWarn() { const c = map.getCenter(), a = AREAS.find(x => x.det?.some(p => p.LL.contains(c))), det = a && a.detAt(c.lat, c.lng) === a.detAt(c.lat, c.lng); $('#warn').textContent = det ? 'Тут глибини з детальної карти: похибка близько ±1 м' : 'Глибини розрахункові: похибка ±10% на глибині, до ±40% на мілині'; }
+map.on('moveend', () => { try { updWarn(); } catch {} });
 $('#legend').onclick = () => { S.show.legend = false; saveS(); drawLegend(); toast('Шкалу сховано. Увімкнути: «Карти → Шкала глибин»'); };
+
+/* ---------- підписи глибин на ізобатах (як на картах глибин) ---------- */
+map.createPane('isolbl', map.getPane('rotatePane')).style.zIndex = 360; map.getPane('isolbl').style.pointerEvents = 'none';
+const isoLblLayer = L.layerGroup().addTo(map);
+function drawIsoLabels() {
+  isoLblLayer.clearLayers();
+  const z = map.getZoom(); if (!S.show.depth || !S.show.iso || S.water === false || z < 14) return;
+  const vb = map.getBounds().pad(0.15), used = new Set(), cell = 64, gap = z >= 16 ? 230 : 300; let n = 0;
+  const put = (coords, d) => {
+    if (n > 180 || !(d > 0.3)) return;
+    const t = Math.abs(d - Math.round(d)) < 0.05 ? String(Math.round(d)) : fmt(d, 1);
+    let since = gap * 0.45, prev = null;
+    for (const c of coords) {
+      const p = map.project([c[1], c[0]], z);
+      if (prev) {
+        const dx = p.x - prev.x, dy = p.y - prev.y, L0 = Math.hypot(dx, dy); let along = 0;
+        while (since + (L0 - along) >= gap && L0 > 0) {
+          along += gap - since; since = 0;
+          const q = L.point(prev.x + dx * along / L0, prev.y + dy * along / L0), ll = map.unproject(q, z);
+          if (!vb.contains(ll)) continue;
+          const key = Math.floor(q.x / cell) + ',' + Math.floor(q.y / cell); if (used.has(key)) continue; used.add(key);
+          let ang = Math.atan2(dy, dx) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+          L.marker(ll, { pane: 'isolbl', interactive: false, keyboard: false, icon: L.divIcon({ className: 'isol', iconSize: [0, 0], html: `<span style="transform:translate(-50%,-50%) rotate(${ang.toFixed(0)}deg)">${t}</span>` }) }).addTo(isoLblLayer);
+          if (++n > 180) return;
+        }
+        since += L0 - along;
+      }
+      prev = p;
+    }
+  };
+  const inView = f => { const b = f._bb || (f._bb = bbox(f.geometry)); return !(b[2] < vb.getWest() || b[0] > vb.getEast() || b[3] < vb.getSouth() || b[1] > vb.getNorth()); };
+  for (const a of AREAS) {
+    if (S.show.areas[a.id] === false || !a.LL.intersects(vb)) continue;
+    if (a.kind === 'raster') {
+      for (const [ly, det] of [[a.isoD, true], [a.iso, false]]) {
+        if (!ly || !map.hasLayer(ly)) continue;
+        ly.eachLayer(l => { const f = l.feature; if (!inView(f)) return; const st = a.isoStyle(f, det); if (!st.opacity) return; const d = a.level - f.properties.e; if (z < 16 && Math.abs(d - Math.round(d)) > 0.05) return; put(f.geometry.coordinates, d); });
+      }
+    } else {
+      for (const zn of a.zones) {
+        if (zn.d <= 0 || zn.bb[2] < vb.getWest() || zn.bb[0] > vb.getEast() || zn.bb[3] < vb.getSouth() || zn.bb[1] > vb.getNorth()) continue;
+        const k = (a.cKw && a.cKw[zn.w]) || 1, d = zn.d * k - (S.drops[zn.w] || 0);
+        for (const p of zn.polys) put(p[0], d);
+      }
+    }
+  }
+}
+map.on('moveend zoomend', drawIsoLabels);
 
 /* ---------- цифри глибин прямо на воді ---------- */
 const numLayer = L.layerGroup().addTo(map);
 function drawNums() {
   numLayer.clearLayers();
   if (!S.show.depth || !S.show.dnums || S.water === false || map.getZoom() < 12) return;
+  if (S.show.iso && map.getZoom() >= 14) return;              // ближче — підписи на ізобатах
   const sz = map.getSize(), step = map.getZoom() >= 16 ? 64 : 76, used = [];
   for (let y = step / 2; y < sz.y; y += step) for (let x = step / 2 + ((y / step) % 2 ? step / 2 : 0); x < sz.x; x += step) {
     const ll = map.containerPointToLatLng([x, y]), r = depthAt(ll.lat, ll.lng);
@@ -448,7 +582,7 @@ function updateHere() {
   if (!lastPos) return;
   const r = depthAt(lastPos.lat, lastPos.lng);
   $('#hereLbl').textContent = 'Глибина під вами';
-  if (r && Number.isFinite(r.d)) { $('#hereDepth').textContent = r.d < 0 ? 'суша' : r.d < 0.3 ? 'мілко' : '≈ ' + fmt(r.d) + ' м'; const ww = waterAt(lastPos.lat, lastPos.lng), dr = ww ? dropOf(ww) : 0; $('#hereSub').textContent = (r.d >= 0.3 ? '±' + errPct(r.a, r.d) + '% · ' : '') + (dr >= 0.25 ? 'вода −' + fmt(dr) + ' м від повної' : r.a.short); }
+  if (r && Number.isFinite(r.d)) { $('#hereDepth').textContent = r.d < 0 ? 'суша' : r.d < 0.3 ? 'мілко' : '≈ ' + fmt(r.d) + ' м'; const ww = waterAt(lastPos.lat, lastPos.lng), dr = ww ? dropOf(ww) : 0; $('#hereSub').textContent = (r.d >= 0.3 ? '±' + errPct(r.a, r.d, r.lat, r.lon) + '% · ' : '') + (dr >= 0.25 ? 'вода −' + fmt(dr) + ' м від повної' : r.a.short); }
   else { $('#hereDepth').textContent = 'поза водою'; $('#hereSub').textContent = 'точність GPS ' + Math.round(lastAcc) + ' м'; }
 }
 function setFollow(on) { follow = on; $('#bGps').setAttribute('aria-pressed', String(on)); }
@@ -504,7 +638,7 @@ map.on('click', e => {
   if ($('#sheet').classList.contains('open')) { closeSheet(); return; }
   const r = depthAt(e.latlng.lat, e.latlng.lng); if (!r || !Number.isFinite(r.d)) return;
   const div = document.createElement('div'); div.className = 'dpop';
-  div.innerHTML = `${r.d < 0 ? '<b>Оголилось</b> при цьому рівні води' : r.d < 0.3 ? '<b>Мілко</b>' : 'Глибина <b>≈ ' + fmt(r.d) + ' м</b> <span class="note">±' + errPct(r.a, r.d) + '%</span>'}<br><span class="note">${esc(r.a.short)} · розрахункова</span><br>`;
+  div.innerHTML = `${r.d < 0 ? '<b>Оголилось</b> при цьому рівні води' : r.d < 0.3 ? '<b>Мілко</b>' : 'Глибина <b>≈ ' + fmt(r.d) + ' м</b> <span class="note">±' + errPct(r.a, r.d, r.lat, r.lon) + '%</span>'}<br><span class="note">${esc(r.a.short)} · розрахункова</span><br>`;
   const row = document.createElement('div'); row.className = 'row';
   const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = 'Мітка тут'; b.onclick = () => { map.closePopup(); newMark(e.latlng); };
   const g = document.createElement('button'); g.className = 'btn sm p'; g.textContent = 'Маршрут сюди'; g.onclick = () => { map.closePopup(); navTo(e.latlng, 'Точка на карті'); };
@@ -777,7 +911,7 @@ $('#bMaps').onclick = () => {
     <p class="note" id="satInfo"></p>
     <div class="row"><button class="btn" id="satMore">Докачати детальний супутник</button></div>
     <h3>Кольори глибин</h3>
-    <div class="list">${Object.entries(PAL).map(([k, p]) => `<button class="pal" data-pal="${k}" aria-pressed="${S.pal === k}"><span>${p.name}</span><span class="pbar">${p.c.map(c => `<i style="background:${c}"></i>`).join('')}</span></button>`).join('')}</div>
+    <div class="list">${Object.entries(PAL).map(([k, p]) => `<button class="pal" data-pal="${k}" aria-pressed="${S.pal === k}"><span>${p.name}</span><span class="pbar">${(p.c || p.smooth.map(x => x[1])).map(c => `<i style="background:${c}"></i>`).join('')}</span></button>`).join('')}</div>
     <h3>Швидкий перехід</h3>
     <div class="chips">${(window.__goto || []).map((g, i) => `<button class="chip b" data-goto="${i}">${esc(g[0])}</button>`).join('')}</div>`);
   $('#sheet').querySelectorAll('[data-area]').forEach(c => c.onchange = () => { S.show.areas[c.dataset.area] = c.checked; saveS(); refreshAreas(); });
@@ -869,6 +1003,7 @@ $('#bInfo').onclick = () => {
     <p>${Object.values(MT).map(t => `<b style="color:${t.color}">${t.name}</b> — ${t.hint}`).join('; ')}. Заміри з ехолота одразу уточнюють карту Дністра в радіусі ~100 м.</p>
     <h3>Звідки ями й бровки</h3><p>Їх розраховано з форми старого русла: ями — на зовнішніх вигинах русла (там течія вимивала дно), у місцях впадіння приток і в западинах мілководдя, видимих на зйомці SRTM. Бровки — край старого русла поряд із рівною затопленою заплавою. Це ймовірні місця, перевіряйте ехолотом і ставте свої мітки.</p>
     <h3>Звідки глибини</h3>
+    <p><b>Детальні карти глибин.</b> У чотирьох місцях Дністра (Жванець–Хотин, мис Лука Врублівецька, Стара Ушиця й глибоке русло нижче) глибини взято з детальних карт ізобат: похибка близько ±1 м, сітка ~6 м. Довкола них розрахункову карту плавно уточнено, а берегову лінію всього водосховища вирівняно за OpenStreetMap.</p>
     <p><b>Дністровське водосховище.</b> Точних промірів у відкритому доступі немає, тому глибини розраховані. Мілководдя взято з космічної зйомки рельєфу SRTM 2000 року (вода тоді стояла на ~115,6 м). Глибше — з профілю Дністра до затоплення (від ~71 м біля греблі до ~121 м біля Атак) і зі схилів каньйону, продовжених під воду. Перевірка з офіційними даними: середня глибина 19,9 м проти 21 м (−5%), найбільша біля греблі 55 м проти 54 м (+3%), Бакотська затока 38 м проти 34 м (+13%).</p>
     <h3>Похибка за глибинами</h3>
     <div class="list"><div class="it"><span>0–5 м (мілководдя з космічної зйомки рельєфу)</span><b>±40%</b></div><div class="it"><span>5–10 м (схили, продовжені під воду)</span><b>±30%</b></div><div class="it"><span>10–20 м</span><b>±20%</b></div><div class="it"><span>20–35 м (стара заплава й русло)</span><b>±15%</b></div><div class="it"><span>понад 35 м (звірено з глибиною біля греблі)</span><b>±10%</b></div><div class="it"><span>Південний Буг, Карпівці (орієнтовна модель)</span><b>±50%</b></div></div>
@@ -1023,7 +1158,7 @@ function runFish() {
 function fishPopup(c, F) {
   const M = F[c.mode], ctr = lastPos || map.getCenter();
   const div = document.createElement('div'); div.className = 'dpop';
-  div.innerHTML = `<b style="font-size:16px;color:${F.c}">${esc(F.n)}</b> · ${c.mode === 'feed' ? 'місце годування' : 'місце стоянки'}<br>Ймовірність: <b>${Math.round(c.sc * 100)}%</b><br>${esc(c.label)} · глибина ${fmt(c.d)} м ±${errPct(c.a, c.d)}%<br><span class="note">${esc(M.tip)}. ${fmtDist(map.distance(ctr, [c.lat, c.lon]))} від ${lastPos ? 'вас' : 'центру карти'}.</span><br>`;
+  div.innerHTML = `<b style="font-size:16px;color:${F.c}">${esc(F.n)}</b> · ${c.mode === 'feed' ? 'місце годування' : 'місце стоянки'}<br>Ймовірність: <b>${Math.round(c.sc * 100)}%</b><br>${esc(c.label)} · глибина ${fmt(c.d)} м ±${errPct(c.a, c.d, c.lat, c.lon)}%<br><span class="note">${esc(M.tip)}. ${fmtDist(map.distance(ctr, [c.lat, c.lon]))} від ${lastPos ? 'вас' : 'центру карти'}.</span><br>`;
   const g = document.createElement('button'); g.className = 'btn sm p'; g.textContent = 'Маршрут сюди'; g.onclick = () => { map.closePopup(); navTo(L.latLng(c.lat, c.lon), F.n + ' · ' + (c.mode === 'feed' ? 'годування' : 'стоянка')); };
   div.appendChild(g); L.DomEvent.disableClickPropagation(div);
   L.popup().setLatLng([c.lat, c.lon]).setContent(div).openOn(map);
@@ -1186,7 +1321,7 @@ function drawRuler() {
 /* ---------- запуск ---------- */
 (async () => {
   await unlock();
-  try { const s = await db.get('settings'); if (s) { Object.assign(S, s); S.show = { ...DEF_SHOW(), ...(s.show || {}) }; if (!('legend' in (s.show || {}))) S.show.legend = false; S.show.marks = { ...ALLMT(), ...(S.show.marks || {}) }; if (s.base === undefined) S.base = 'sat'; } } catch {}
+  try { const s = await db.get('settings'); if (s) { Object.assign(S, s); S.show = { ...DEF_SHOW(), ...(s.show || {}) }; if (!('legend' in (s.show || {}))) S.show.legend = false; S.show.marks = { ...ALLMT(), ...(S.show.marks || {}) }; if (s.base === undefined) S.base = 'sat'; if (!s.palV) { S.pal = 'chart'; S.palV = 2; } } } catch {}
   if (S.level && !S.levels.dnister) S.levels.dnister = S.level;
   try {
     const cfg = await getJSON('data/areas.json');

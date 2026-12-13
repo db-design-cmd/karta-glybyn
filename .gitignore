@@ -1,0 +1,5 @@
+data/**/*.json
+data/**/*.png
+data/**/*.jpg
+data/*.json
+tools/

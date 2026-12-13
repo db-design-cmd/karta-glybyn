@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.0.2';
+const VERSION = '8.1.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1005,6 +1005,7 @@ $('#bInfo').onclick = () => {
     <h3>Звідки ями й бровки</h3><p>Їх розраховано з форми старого русла: ями — на зовнішніх вигинах русла (там течія вимивала дно), у місцях впадіння приток і в западинах мілководдя, видимих на зйомці SRTM. Бровки — край старого русла поряд із рівною затопленою заплавою. Це ймовірні місця, перевіряйте ехолотом і ставте свої мітки.</p>
     <h3>Звідки глибини</h3>
     <p><b>Детальні карти глибин.</b> У чотирьох місцях Дністра (Жванець–Хотин, мис Лука Врублівецька, Стара Ушиця й глибоке русло нижче) глибини взято з детальних карт ізобат: похибка близько ±1 м, сітка ~6 м. Довкола них розрахункову карту плавно уточнено, а берегову лінію всього водосховища вирівняно за OpenStreetMap.</p>
+    <p><b>Хмельницьке водосховище.</b> Розподіл глибин (де глибше, де мілкіше) взято з кольорів карти глибин без цифр і переведено в метри за офіційною середньою глибиною 3,56 м. Це орієнтовно: найбільша глибина близько 7 м, ями — за кольорами.</p>
     <p><b>Дністровське водосховище.</b> Точних промірів у відкритому доступі немає, тому глибини розраховані. Мілководдя взято з космічної зйомки рельєфу SRTM 2000 року (вода тоді стояла на ~115,6 м). Глибше — з профілю Дністра до затоплення (від ~71 м біля греблі до ~121 м біля Атак) і зі схилів каньйону, продовжених під воду. Перевірка з офіційними даними: середня глибина 19,9 м проти 21 м (−5%), найбільша біля греблі 55 м проти 54 м (+3%), Бакотська затока 38 м проти 34 м (+13%).</p>
     <h3>Похибка за глибинами</h3>
     <div class="list"><div class="it"><span>0–5 м (мілководдя з космічної зйомки рельєфу)</span><b>±40%</b></div><div class="it"><span>5–10 м (схили, продовжені під воду)</span><b>±30%</b></div><div class="it"><span>10–20 м</span><b>±20%</b></div><div class="it"><span>20–35 м (стара заплава й русло)</span><b>±15%</b></div><div class="it"><span>понад 35 м (звірено з глибиною біля греблі)</span><b>±10%</b></div><div class="it"><span>Південний Буг, Карпівці (орієнтовна модель)</span><b>±50%</b></div></div>
@@ -1137,24 +1138,37 @@ const fishIcon = (F, mode, pct) => L.divIcon({ className: '', iconSize: [30, 30]
 function runFish() {
   fishLayer.clearLayers(); FISHPTS = [];
   const fs = FS(); if (!fs.keys.length || !HAB) return [];
+  if (fishAll) {
+    const list = WATERS().filter(w => w.dn || w.ha >= 1);
+    for (const w of list) { const one = runFishOne(w, fs, true); FISHPTS = FISHPTS.concat(one); }
+    FISHPTS.sort((x, y) => y.sc - x.sc);
+    for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.m = L.marker([c.lat, c.lon], { icon: fishIcon(F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, F)); }
+    syncFish(); return FISHPTS;
+  }
   const W0 = fishWater || curWater(); if (!W0) return [];
+  FISHPTS = runFishOne(W0, fs, false);
+  FISHPTS.sort((x, y) => y.sc - x.sc);
+  for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.m = L.marker([c.lat, c.lon], { icon: fishIcon(F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, F)); }
+  syncFish();
+  return FISHPTS;
+}
+let fishAll = false;
+function runFishOne(W0, fs, all) {
+  let out = [];
   const pts = habPoints(W0), marks = PTS.filter(p => !p.bulk && (p.type === 'fish' || p.type === 'spot'));
-  const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = W0.dn ? 100 : 50;
+  const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = all ? (W0.dn ? 60 : 15) : (W0.dn ? 100 : 50);
   const modes = fs.mode === 'both' ? ['rest', 'feed'] : [fs.mode];
   const here = waterFish(W0).keys;
-  for (const key of fs.keys) for (const mode of modes) {
+  for (const key of (all ? fs.keys : fs.keys)) for (const mode of modes) {
     if (!here.includes(key)) continue;
     const sc = [];
     for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= 0.6) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
     sc.sort((x, y) => y.sc - x.sc);
     const kept = [];
     for (const c of sc) { if (kept.length >= cap) break; if (kept.every(t => Math.abs(t.lat - c.lat) > 0.003 || Math.abs(t.lon - c.lon) > 0.0045 || map.distance([t.lat, t.lon], [c.lat, c.lon]) > gap)) kept.push(c); }
-    FISHPTS = FISHPTS.concat(kept);
+    out = out.concat(kept);
   }
-  FISHPTS.sort((x, y) => y.sc - x.sc);
-  for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.m = L.marker([c.lat, c.lon], { icon: fishIcon(F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, F)); }
-  syncFish();
-  return FISHPTS;
+  return out;
 }
 function fishPopup(c, F) {
   const M = F[c.mode], ctr = lastPos || map.getCenter();
@@ -1169,9 +1183,10 @@ $('#bFish').onclick = () => {
   // за замовчуванням — уся риба, що ловиться у вибраній водоймі
   const pickAll = () => { fs.keys = [...waterFish(fishWater).keys]; };
   if (!fs.keys.length || !fs.keys.some(k => waterFish(fishWater).keys.includes(k))) pickAll();
-  const wp = waterPicker(fishWater, nw => { fishWater = nw; pickAll(); drawKeys(); apply(); });
+  const wp = waterPicker(fishWater, nw => { fishWater = nw; fishAll = false; const b = $('#fAll'); if (b) b.textContent = 'Шукати в усіх водоймах одразу'; pickAll(); drawKeys(); apply(); });
   sheet(`<div class="hd"><div><h2>Риба</h2><p class="note">Виберіть водойму й одну або кілька риб: на карті з'являться всі ймовірні місця їх стоянки й годування в цій водоймі.</p></div><button class="x" data-x aria-label="Закрити">×</button></div>
     ${wp.html}
+    <div class="row"><button class="btn" id="fAll">${fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'}</button></div>
     <p class="note" id="fHere"></p>
     <div class="chips" id="fKeys"></div>
     <div class="seg3" id="fMode">${[['rest', 'Стоянки'], ['feed', 'Годування'], ['both', 'Усе']].map(([k, n]) => `<button data-m="${k}" aria-pressed="${fs.mode === k}">${n}</button>`).join('')}</div>
@@ -1183,9 +1198,9 @@ $('#bFish').onclick = () => {
     $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.setAttribute('aria-pressed', String(fs.keys.includes(b.dataset.fish))));
     $('#fMode').querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', String(fs.mode === b.dataset.m)));
     if (!fs.keys.length) { $('#fishRes').innerHTML = ''; return; }
-    const here = waterFish(fishWater).keys;
+    const here = fishAll ? Object.keys(FISH) : waterFish(fishWater).keys;
     const rows = fs.keys.filter(k => here.includes(k)).map(k => { const F = FISH[k], r = pts.filter(p => p.key === k), rs = r.filter(p => p.mode === 'rest').length, fd = r.filter(p => p.mode === 'feed').length; return `<div class="it"><b class="pct" style="--c:${F.c}">${F.s}</b><span><b>${esc(F.n)}</b>: ${fs.mode !== 'feed' ? `стоянок ${rs}` : ''}${fs.mode === 'both' ? ', ' : ''}${fs.mode !== 'rest' ? `годування ${fd}` : ''}<br><span class="note">${fs.mode !== 'feed' ? 'Стоїть ' + esc(F.rest.tip) + '. ' : ''}${fs.mode !== 'rest' ? 'Годується ' + esc(F.feed.tip) + '.' : ''}</span></span></div>`; }).join('');
-    $('#fishRes').innerHTML = `<p><b>${esc((fishWater || {}).n || '')}</b>: показано ${pts.length} місць.</p><div class="list">${rows}</div>`;
+    $('#fishRes').innerHTML = `<p><b>${fishAll ? 'Усі водойми' : esc((fishWater || {}).n || '')}</b>: показано ${pts.length} місць.</p><div class="list">${rows}</div>`;
   };
   function drawKeys() {
     const wf = waterFish(fishWater);
@@ -1195,6 +1210,7 @@ $('#bFish').onclick = () => {
     $('#fKeys').querySelector('[data-all]').onclick = () => { const all = wf.keys; fs.keys = all.every(k => fs.keys.includes(k)) ? [] : [...all]; apply(); };
   }
   drawKeys();
+  $('#fAll').onclick = () => { fishAll = !fishAll; $('#fAll').textContent = fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'; if (fishAll) { fs.keys = Object.keys(FISH); map.fitBounds(L.latLngBounds(AREAS.map(a => a.LL)).pad(0.05)); } else pickAll(); drawKeys(); apply(); };
   $('#fMode').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { fs.mode = b.dataset.m; apply(); });
   $('#fClear').onclick = () => { fs.keys = []; apply(); };
   wp.bind(); apply();
@@ -1355,5 +1371,5 @@ function drawRuler() {
   }
   try { await navigator.storage?.persist?.(); } catch {}
 })();
-window.__app = { depthAt, S, map, get AREAS() { return AREAS; }, fishTest(id) { fishWater = WATERS().find(w => w.id === id); const fs = FS(); fs.keys = [...waterFish(fishWater).keys]; fs.mode = 'both'; const r = runFish(); const c = {}; for (const p of r) c[p.key + '.' + p.mode] = (c[p.key + '.' + p.mode] || 0) + 1; return { n: fishWater.n, known: waterFish(fishWater).known, c }; } };
+window.__app = { depthAt, S, map, get AREAS() { return AREAS; }, fishAllTest() { fishAll = true; FS().keys = Object.keys(FISH); FS().mode = 'both'; const r = runFish(); fishAll = false; const c = {}; for (const p of r) c[p.key] = (c[p.key] || 0) + 1; return { n: r.length, c }; }, fishTest(id) { fishAll = false; fishWater = WATERS().find(w => w.id === id); const fs = FS(); fs.keys = [...waterFish(fishWater).keys]; fs.mode = 'both'; const r = runFish(); const c = {}; for (const p of r) c[p.key + '.' + p.mode] = (c[p.key + '.' + p.mode] || 0) + 1; return { n: fishWater.n, known: waterFish(fishWater).known, c }; } };
 }

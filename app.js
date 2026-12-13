@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.0.1';
+const VERSION = '8.0.2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -147,6 +147,7 @@ class Area {
     this.relief = L.imageOverlay(URL.createObjectURL(new Blob([await getBuf(base + 'relief.jpg')], { type: 'image/jpeg' })), this.LL, { pane: 'relief', interactive: false });
     if (this.kind === 'raster') {
       const m = await getJSON(base + 'meta.json'); this.W = m.w; this.H = m.h;
+      if (m.bounds) { this.bounds = m.bounds; this.LL = L.latLngBounds([m.bounds.s, m.bounds.w], [m.bounds.n, m.bounds.e]); }
       this.mN = merc(this.bounds.n); this.mS = merc(this.bounds.s);
       const img = await loadImg(base + 'dno.png');
       const c = document.createElement('canvas'); c.width = this.W; c.height = this.H;

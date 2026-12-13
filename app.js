@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.4';
+const VERSION = '8.2.5';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1155,7 +1155,18 @@ function habScore(key, mode, p, marks, wmax) {
 const WHY = { brov: 'бровка (перепад глибини)', steep: 'свал (крутий схил)', pit: 'яма / старе русло', flat: 'рівне дно', near: 'біля берега (трава, кущі)', flow: 'течія' };
 let FISHPTS = [];
 // менше значків при віддаленні карти: лише найімовірніші
-function syncFish() { let z = map.getZoom(), lim = z >= 14 ? 1e9 : z >= 13 ? 160 : z >= 12 ? 60 : 24; const grp = {}; for (const c of FISHPTS) { const g = c.key + c.mode; c.rank = (grp[g] = (grp[g] ?? -1) + 1); } const ng = Object.keys(grp).length || 1; lim = lim >= 1e9 ? lim : Math.max(3, Math.ceil(lim / ng)); const vb = map.getBounds().pad(0.3); for (const c of FISHPTS) { const on = c.rank < lim && vb.contains([c.lat, c.lon]); if (on && !c.m) c.m = L.marker([c.lat, c.lon], { icon: fishIcon(c.F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, c.F)); if (!c.m) continue; if (on && !fishLayer.hasLayer(c.m)) fishLayer.addLayer(c.m); if (!on && fishLayer.hasLayer(c.m)) fishLayer.removeLayer(c.m); } }
+function syncFish() {
+  const z = map.getZoom(), vb = map.getBounds().pad(0.3), tot = z >= 14 ? 1e9 : z >= 13 ? 200 : z >= 12 ? 100 : 50;
+  // найкращі місця кожного виду серед видимих на екрані (а не серед усієї водойми)
+  const seen = {}; let groups = 0; for (const c of FISHPTS) { const g = c.key + c.mode; if (!(g in seen)) { seen[g] = 0; groups++; } }
+  const per = tot >= 1e9 ? 1e9 : Math.max(4, Math.ceil(tot / Math.max(1, groups)));
+  for (const c of FISHPTS) {
+    const g = c.key + c.mode, inV = vb.contains([c.lat, c.lon]), on = inV && seen[g] < per; if (inV) seen[g]++;
+    if (on && !c.m) c.m = L.marker([c.lat, c.lon], { icon: fishIcon(c.F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, c.F));
+    if (!c.m) continue;
+    if (on && !fishLayer.hasLayer(c.m)) fishLayer.addLayer(c.m); if (!on && fishLayer.hasLayer(c.m)) fishLayer.removeLayer(c.m);
+  }
+}
 map.on('zoomend moveend', () => syncFish());
 const fishIcon = (F, mode, pct) => L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="fdot ${mode}" style="--c:${F.c};opacity:${0.6 + 0.4 * clamp01((pct - 60) / 30)}" title="${F.n} ${pct}%"><svg viewBox="0 0 28 16" aria-hidden="true"><path d="M2 8c4-6 13-7 18-2l5-4v12l-5-4c-5 5-14 4-18-2z" fill="#fff"/></svg><b>${F.s}</b></div>` });
 function runFish() {
@@ -1176,7 +1187,7 @@ function runFish() {
   return FISHPTS;
 }
 let fishAll = false;
-const FISH_MIN = 0.8;          // показуємо місця з ймовірністю від 80%
+const FISH_MIN = 0.7;          // показуємо місця з ймовірністю від 70%
 function runFishOne(W0, fs, all) {
   let out = [];
   const pts = habPoints(W0), marks = PTS.filter(p => !p.bulk && (p.type === 'fish' || p.type === 'spot'));

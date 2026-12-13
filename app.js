@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.2.3';
+const VERSION = '8.2.4';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -1155,8 +1155,8 @@ function habScore(key, mode, p, marks, wmax) {
 const WHY = { brov: 'бровка (перепад глибини)', steep: 'свал (крутий схил)', pit: 'яма / старе русло', flat: 'рівне дно', near: 'біля берега (трава, кущі)', flow: 'течія' };
 let FISHPTS = [];
 // менше значків при віддаленні карти: лише найімовірніші
-function syncFish() { let z = map.getZoom(), lim = z >= 14 ? 1e9 : z >= 13 ? 160 : z >= 12 ? 60 : 24; const grp = {}; for (const c of FISHPTS) { const g = c.key + c.mode; c.rank = (grp[g] = (grp[g] ?? -1) + 1); } const ng = Object.keys(grp).length || 1; lim = lim >= 1e9 ? lim : Math.max(3, Math.ceil(lim / ng)); for (const c of FISHPTS) { if (!c.m) continue; const on = c.rank < lim; if (on && !fishLayer.hasLayer(c.m)) fishLayer.addLayer(c.m); if (!on && fishLayer.hasLayer(c.m)) fishLayer.removeLayer(c.m); } }
-map.on('zoomend', () => syncFish());
+function syncFish() { let z = map.getZoom(), lim = z >= 14 ? 1e9 : z >= 13 ? 160 : z >= 12 ? 60 : 24; const grp = {}; for (const c of FISHPTS) { const g = c.key + c.mode; c.rank = (grp[g] = (grp[g] ?? -1) + 1); } const ng = Object.keys(grp).length || 1; lim = lim >= 1e9 ? lim : Math.max(3, Math.ceil(lim / ng)); const vb = map.getBounds().pad(0.3); for (const c of FISHPTS) { const on = c.rank < lim && vb.contains([c.lat, c.lon]); if (on && !c.m) c.m = L.marker([c.lat, c.lon], { icon: fishIcon(c.F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, c.F)); if (!c.m) continue; if (on && !fishLayer.hasLayer(c.m)) fishLayer.addLayer(c.m); if (!on && fishLayer.hasLayer(c.m)) fishLayer.removeLayer(c.m); } }
+map.on('zoomend moveend', () => syncFish());
 const fishIcon = (F, mode, pct) => L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="fdot ${mode}" style="--c:${F.c};opacity:${0.6 + 0.4 * clamp01((pct - 60) / 30)}" title="${F.n} ${pct}%"><svg viewBox="0 0 28 16" aria-hidden="true"><path d="M2 8c4-6 13-7 18-2l5-4v12l-5-4c-5 5-14 4-18-2z" fill="#fff"/></svg><b>${F.s}</b></div>` });
 function runFish() {
   fishLayer.clearLayers(); FISHPTS = [];
@@ -1165,30 +1165,36 @@ function runFish() {
     const list = WATERS().filter(w => w.dn || w.ha >= 1);
     for (const w of list) { const one = runFishOne(w, fs, true); FISHPTS = FISHPTS.concat(one); }
     FISHPTS.sort((x, y) => y.sc - x.sc);
-    for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.m = L.marker([c.lat, c.lon], { icon: fishIcon(F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, F)); }
+    for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.F = F; }
     syncFish(); return FISHPTS;
   }
   const W0 = fishWater || curWater(); if (!W0) return [];
   FISHPTS = runFishOne(W0, fs, false);
   FISHPTS.sort((x, y) => y.sc - x.sc);
-  for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.m = L.marker([c.lat, c.lon], { icon: fishIcon(F, c.mode, Math.round(c.sc * 100)), riseOnHover: true }).on('click', () => fishPopup(c, F)); }
+  for (const c of FISHPTS) { const F = FISH[c.key]; c.label = WHY[c.why] || ''; c.F = F; }
   syncFish();
   return FISHPTS;
 }
 let fishAll = false;
+const FISH_MIN = 0.8;          // показуємо місця з ймовірністю від 80%
 function runFishOne(W0, fs, all) {
   let out = [];
   const pts = habPoints(W0), marks = PTS.filter(p => !p.bulk && (p.type === 'fish' || p.type === 'spot'));
-  const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = all ? (W0.dn ? 60 : 15) : (W0.dn ? 100 : 50);
+  const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = Infinity;   // кількість — лише за умовами місцевості
   const modes = fs.mode === 'both' ? ['rest', 'feed'] : [fs.mode];
   const here = waterFish(W0).keys;
   for (const key of fs.keys) for (const mode of modes) {
     if (all && !here.includes(key)) continue;           // у режимі «усі водойми» — лише підтверджена риба
     const sc = [];
-    for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= 0.6) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
+    for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= FISH_MIN) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
     sc.sort((x, y) => y.sc - x.sc);
     const kept = [];
-    for (const c of sc) { if (kept.length >= cap) break; if (kept.every(t => Math.abs(t.lat - c.lat) > 0.003 || Math.abs(t.lon - c.lon) > 0.0045 || map.distance([t.lat, t.lon], [c.lat, c.lon]) > gap)) kept.push(c); }
+    const cellD = gap / 111320, grid = new Map();
+    for (const c of sc) {
+      const gx = Math.floor(c.lon / (cellD * 1.5)), gy = Math.floor(c.lat / cellD); let ok = true;
+      for (let dx = -1; dx <= 1 && ok; dx++) for (let dy = -1; dy <= 1 && ok; dy++) for (const t of grid.get((gx + dx) + ':' + (gy + dy)) || []) if (map.distance([t.lat, t.lon], [c.lat, c.lon]) <= gap) { ok = false; break; }
+      if (!ok) continue; kept.push(c); const k = gx + ':' + gy; (grid.get(k) || grid.set(k, []).get(k)).push(c);
+    }
     out = out.concat(kept);
   }
   return out;

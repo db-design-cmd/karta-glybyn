@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.1.1';
+const VERSION = '8.2.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -170,7 +170,12 @@ class Area {
         }
         this.isoD = L.geoJSON(await getJSON(base + 'izobaty_det.json'), { renderer: isoRenderer, interactive: false, style: f => this.isoStyle(f, true) });
       } catch (e) { this.det = this.det || []; }
-      this.iso = L.geoJSON(await getJSON(base + 'izobaty.json'), { renderer: isoRenderer, interactive: false, style: f => this.isoStyle(f) });
+      const isoAll = await getJSON(base + 'izobaty.json');
+      if (this.det?.length) isoAll.features = isoAll.features.filter(f => { const c = f.geometry.coordinates, q = c[c.length >> 1]; return !this.det.some(p => p.LL.contains([q[1], q[0]]) && this.detAt(q[1], q[0]) === this.detAt(q[1], q[0])); });
+      // ізобати діляться на шари за кроком: дрібніші додаються лише при наближенні (менше роботи при перегляді)
+      const cls = f => { const d = 121 - f.properties.e; return d % 10 === 0 ? 10 : d % 2 === 0 ? 2 : 1; };
+      this.isoL = [10, 2, 1].map(k => L.geoJSON({ type: 'FeatureCollection', features: isoAll.features.filter(f => cls(f) === k) }, { renderer: isoRenderer, interactive: false, style: f => this.isoStyle(f) }));
+      this.iso = L.featureGroup(this.isoL);
     } else {
       const z = await getJSON(base + 'zony.json');
       try { this.waters = await getJSON(base + 'waters.json'); } catch { this.waters = []; }
@@ -231,10 +236,6 @@ class Area {
       if (!(zm >= 16 || near(d, zm >= 15 ? 1 : 2.5))) return { opacity: 0, weight: 0 };
       return { color: '#111', weight: major ? 1.3 : 0.6, opacity: major ? 0.85 : 0.55 };
     }
-    if (this.det?.length) {
-      if (f._inDet === undefined) { const c = f.geometry.coordinates, q = c[c.length >> 1]; f._inDet = this.det.some(p => p.LL.contains([q[1], q[0]]) && this.detAt(q[1], q[0]) === this.detAt(q[1], q[0])); }
-      if (f._inDet) return { opacity: 0, weight: 0 };
-    }
     if (this.cK) {
       if (f._kv !== this.cVer) { const c = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates; let m = 0; for (const l of c) for (const q of [l[0], l[l.length >> 1], l[l.length - 1]]) m = Math.max(m, Math.abs(this.kAt(q[1], q[0]) - 1)); f._k = m; f._kv = this.cVer; }
       if (f._k > 0.04) return { opacity: 0, weight: 0 };
@@ -253,8 +254,8 @@ class Area {
     const LUT = depthLUT(this.bands), dno = this.dno, inv2pm = 1 / (2 * (this.pm || 25));
     const K = this.cK, gw = this.cGW, st = this.cStep || 8;
     // під детальними шарами основну сітку не малюємо там, де детальна карта показує сушу
-    const hide = this.det?.length ? new Uint8Array(W * H) : null;
-    for (const p of this.det || []) {
+    const hide = this.det?.length ? (this._hide || (this._hide = new Uint8Array(W * H))) : null;
+    if (hide && !this._hideDone) for (const p of this.det || []) {
       const x0 = Math.max(0, Math.floor((p.bounds.w - this.bounds.w) / (this.bounds.e - this.bounds.w) * W)), x1 = Math.min(W - 1, Math.ceil((p.bounds.e - this.bounds.w) / (this.bounds.e - this.bounds.w) * W));
       const y0 = Math.max(0, Math.floor((this.mN - p.mN) / (this.mN - this.mS) * H)), y1 = Math.min(H - 1, Math.ceil((this.mN - p.mS) / (this.mN - this.mS) * H));
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
@@ -263,9 +264,11 @@ class Area {
         if (px >= 0 && py >= 0 && px < p.W && py < p.H) hide[y * W + x] = 1;
       }
     }
-    for (let y = 0, i = 0; y < H; y++) {
-      const gy = y / st, y0 = gy | 0, fy = gy - y0;
-      for (let x = 0; x < W; x++, i++) {
+    if (hide) this._hideDone = true;
+    if (!this._rx) { this._rx = new Int32Array(H * 2).fill(-1); for (let y = 0; y < H; y++) { let a0 = -1, a1 = -1; for (let x = 0; x < W; x++) if (this.dno[y * W + x] === this.dno[y * W + x]) { if (a0 < 0) a0 = x; a1 = x; } this._rx[2 * y] = a0; this._rx[2 * y + 1] = a1; } }
+    for (let y = 0; y < H; y++) {
+      const gy = y / st, y0 = gy | 0, fy = gy - y0, xa = this._rx[2 * y], xb = this._rx[2 * y + 1]; if (xa < 0) continue;
+      for (let x = xa, i = y * W + xa; x <= xb; x++, i++) {
         let b = this.dno[i]; const wl = Math.max(lvl, this.wn[i]); if (!(b < wl + 3)) continue;
         if (hide && hide[i]) continue;
         if (K) { const S0 = Math.max(npu, this.wn[i]), D0 = S0 - b; if (D0 > 0) { const gx = x / st, x0 = gx | 0, fx = gx - x0, r0 = y0 * gw + x0, r1 = r0 + gw; const k = (K[r0] * (1 - fx) + K[r0 + 1] * fx) * (1 - fy) + (K[r1] * (1 - fx) + K[r1 + 1] * fx) * fy; b = S0 - Math.max(0.1, D0 * k + (corr.get(i) || 0)); } }
@@ -404,7 +407,7 @@ class Area {
     for (const [k, l, zmin] of [['rus', this.relL.rus, 11], ['brov', this.relL.brov, 13], ['brov', this.relL.sch, 14], ['pits', this.relL.pits, 13]]) {
       const want = on && S.show[k] && z >= zmin; if (want && !map.hasLayer(l)) l.addTo(map); if (!want && map.hasLayer(l)) map.removeLayer(l);
     }
-    for (const [l, zmin] of [[this.iso, 13], [this.isoD, 14]]) { if (!l) continue; const want = on && S.show.depth && S.show.iso && z >= zmin; if (want && !map.hasLayer(l)) l.addTo(map); if (!want && map.hasLayer(l)) map.removeLayer(l); }
+    for (const [l, zmin] of [[this.isoL?.[0], 12], [this.isoL?.[1], 14], [this.isoL?.[2], 15], [this.isoD, 14]]) { if (!l) continue; const want = on && S.show.depth && S.show.iso && z >= zmin; if (want && !map.hasLayer(l)) l.addTo(map); if (!want && map.hasLayer(l)) map.removeLayer(l); }
   }
 }
 function bbox(g) { let a = [180, 90, -180, -90]; const walk = c => typeof c[0] === 'number' ? (a = [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[0]), Math.max(a[3], c[1])]) : c.forEach(walk); walk(g.coordinates); return a; }
@@ -465,7 +468,8 @@ $('#legend').onclick = () => { S.show.legend = false; saveS(); drawLegend(); toa
 /* ---------- підписи глибин на ізобатах (як на картах глибин) ---------- */
 map.createPane('isolbl', map.getPane('rotatePane')).style.zIndex = 360; map.getPane('isolbl').style.pointerEvents = 'none';
 const isoLblLayer = L.layerGroup().addTo(map);
-function drawIsoLabels() {
+function drawIsoLabels() { clearTimeout(drawIsoLabels.t); drawIsoLabels.t = setTimeout(drawIsoLabelsNow, 150); }
+function drawIsoLabelsNow() {
   isoLblLayer.clearLayers();
   const z = map.getZoom(); if (!S.show.depth || !S.show.iso || S.water === false || z < 14) return;
   const vb = map.getBounds().pad(0.15), used = new Set(), cell = 64, gap = z >= 16 ? 230 : 300; let n = 0;
@@ -495,7 +499,7 @@ function drawIsoLabels() {
   for (const a of AREAS) {
     if (S.show.areas[a.id] === false || !a.LL.intersects(vb)) continue;
     if (a.kind === 'raster') {
-      for (const [ly, det] of [[a.isoD, true], [a.iso, false]]) {
+      for (const [ly, det] of [[a.isoD, true], ...(a.isoL || []).map(l => [l, false])]) {
         if (!ly || !map.hasLayer(ly)) continue;
         ly.eachLayer(l => { const f = l.feature; if (!inView(f)) return; const st = a.isoStyle(f, det); if (!st.opacity) return; const d = a.level - f.properties.e; if (z < 16 && Math.abs(d - Math.round(d)) > 0.05) return; put(f.geometry.coordinates, d); });
       }
@@ -508,7 +512,7 @@ function drawIsoLabels() {
     }
   }
 }
-map.on('moveend zoomend', drawIsoLabels);
+map.on('moveend', drawIsoLabels);
 
 /* ---------- цифри глибин прямо на воді ---------- */
 const numLayer = L.layerGroup().addTo(map);
@@ -677,7 +681,11 @@ async function reloadMarks() {
     const m = L.marker([p.lat, p.lon], { icon: pinIcon(p, true), riseOnHover: true }).addTo(markLayer);
     m.on('click', () => markPopup(p, m, true));
   }
-  for (const a of AREAS) { a.buildCorrection(S.useMeas === false ? [] : measList()); if (a.kind === 'raster') await a.render(); else a.bandLayer?.setStyle(f => a.bandStyle(f)); a.iso?.setStyle(f => a.isoStyle(f)); }
+  const meas = S.useMeas === false ? [] : measList(), sig = meas.map(m => m.u + ':' + m.depth + ':' + m.lat).join('|');
+  if (sig !== reloadMarks.sig || !reloadMarks.done) {
+    reloadMarks.sig = sig; reloadMarks.done = true;
+    for (const a of AREAS) { a.buildCorrection(meas); if (a.kind === 'raster') await a.render(); else a.bandLayer?.setStyle(f => a.bandStyle(f)); a.iso?.setStyle(f => a.isoStyle(f)); }
+  }
   refreshAreas();
   if (S.fish?.keys?.length) try { runFish(); } catch {}
 }
@@ -703,7 +711,7 @@ function markPopup(p, m, shared) {
   const del = document.createElement('button'); del.className = 'btn sm d'; del.textContent = 'Видалити';
   del.onclick = async () => { map.closePopup(); if (!(await askConfirm('Видалити мітку «' + (p.note || MT[p.type].name) + '»?', 'Видалити'))) return; await delMarks([p]); toast('Мітку видалено'); };
   const go = document.createElement('button'); go.className = 'btn sm p'; go.textContent = 'Маршрут'; go.onclick = () => { map.closePopup(); navTo(L.latLng(p.lat, p.lon), p.note || MT[p.type].name); };
-  if (shared) row.append(go); else row.append(go, ed, del); div.appendChild(row); L.DomEvent.disableClickPropagation(div);
+  if (shared) { del.onclick = async () => { map.closePopup(); if (!(await askConfirm('Прибрати мітку «' + (p.note || MT[p.type].name) + '»' + (REG.code ? ' з реєстру для всіх?' : ' з вашої карти?'), 'Видалити'))) return; await delShared(p); toast('Мітку видалено'); }; row.append(go, del); } else row.append(go, ed, del); div.appendChild(row); L.DomEvent.disableClickPropagation(div);
   L.popup().setLatLng(m.getLatLng()).setContent(div).openOn(map);
 }
 function newMark(ll, old) {
@@ -782,6 +790,11 @@ async function delMarks(list) {
   for (const p of list) if (REG.sent[p.u]) { REG.tomb.push({ ...regRow(p), deleted: 1 }); delete REG.sent[p.u]; }
   regSave(); await reloadMarks(); regSoon();
 }
+async function delShared(p) {
+  delete REG.rows[p.u]; SHARED = Object.values(REG.rows);
+  if (REG.code) REG.tomb.push({ ...regRow(p), deleted: 1 }); else (REG.hidden ||= []).push(p.u);
+  regSave(); await reloadMarks(); regSoon();
+}
 const regPending = () => PTS.filter(p => p.u && REG.sent[p.u] !== (p.mt || p.t));
 let regBusy = false, regT = 0;
 function regSoon(ms = 2500) { clearTimeout(regT); regT = setTimeout(() => regSync(), ms); }
@@ -812,7 +825,7 @@ async function regSync(loud) {
         const p = { ...x, lat: +x.lat, lon: +x.lon, t: +x.t, depth: x.depth === '' || x.depth === null ? null : +x.depth, level: x.level === '' || x.level === null ? null : +x.level, drop: x.drop === '' || x.drop === null || x.drop === undefined ? null : +x.drop, bulk: !!x.bulk, shared: 1 };
         if (Number.isFinite(p.lat) && Number.isFinite(p.lon) && MT[p.type]) { REG.rows[p.u] = p; got++; }
       }
-      SHARED = Object.values(REG.rows); REG.last = Date.now();
+      SHARED = Object.values(REG.rows).filter(x => !(REG.hidden || []).includes(x.u)); REG.last = Date.now();
     }
     regSave();
     if (got || sent) await reloadMarks();
@@ -1159,8 +1172,8 @@ function runFishOne(W0, fs, all) {
   const minBoat = W0.dn ? 30 : 12, gap = W0.dn ? 250 : 90, cap = all ? (W0.dn ? 60 : 15) : (W0.dn ? 100 : 50);
   const modes = fs.mode === 'both' ? ['rest', 'feed'] : [fs.mode];
   const here = waterFish(W0).keys;
-  for (const key of (all ? fs.keys : fs.keys)) for (const mode of modes) {
-    if (!here.includes(key)) continue;
+  for (const key of fs.keys) for (const mode of modes) {
+    if (all && !here.includes(key)) continue;           // у режимі «усі водойми» — лише підтверджена риба
     const sc = [];
     for (const p of pts) { if (p.shore < minBoat) continue; const r = habScore(key, mode, p, marks, W0.dn ? 0 : W0.max * W0.a.kAt(0, 0, W0.id) - (S.drops[W0.id] || 0)); if (r && r.sc >= 0.6) sc.push({ ...p, sc: r.sc, why: r.why, key, mode }); }
     sc.sort((x, y) => y.sc - x.sc);
@@ -1198,16 +1211,15 @@ $('#bFish').onclick = () => {
     $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.setAttribute('aria-pressed', String(fs.keys.includes(b.dataset.fish))));
     $('#fMode').querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', String(fs.mode === b.dataset.m)));
     if (!fs.keys.length) { $('#fishRes').innerHTML = ''; return; }
-    const here = fishAll ? Object.keys(FISH) : waterFish(fishWater).keys;
-    const rows = fs.keys.filter(k => here.includes(k)).map(k => { const F = FISH[k], r = pts.filter(p => p.key === k), rs = r.filter(p => p.mode === 'rest').length, fd = r.filter(p => p.mode === 'feed').length; return `<div class="it"><b class="pct" style="--c:${F.c}">${F.s}</b><span><b>${esc(F.n)}</b>: ${fs.mode !== 'feed' ? `стоянок ${rs}` : ''}${fs.mode === 'both' ? ', ' : ''}${fs.mode !== 'rest' ? `годування ${fd}` : ''}<br><span class="note">${fs.mode !== 'feed' ? 'Стоїть ' + esc(F.rest.tip) + '. ' : ''}${fs.mode !== 'rest' ? 'Годується ' + esc(F.feed.tip) + '.' : ''}</span></span></div>`; }).join('');
+    const rows = fs.keys.map(k => { const F = FISH[k], r = pts.filter(p => p.key === k), rs = r.filter(p => p.mode === 'rest').length, fd = r.filter(p => p.mode === 'feed').length; return `<div class="it"><b class="pct" style="--c:${F.c}">${F.s}</b><span><b>${esc(F.n)}</b>: ${fs.mode !== 'feed' ? `стоянок ${rs}` : ''}${fs.mode === 'both' ? ', ' : ''}${fs.mode !== 'rest' ? `годування ${fd}` : ''}<br><span class="note">${fs.mode !== 'feed' ? 'Стоїть ' + esc(F.rest.tip) + '. ' : ''}${fs.mode !== 'rest' ? 'Годується ' + esc(F.feed.tip) + '.' : ''}</span></span></div>`; }).join('');
     $('#fishRes').innerHTML = `<p><b>${fishAll ? 'Усі водойми' : esc((fishWater || {}).n || '')}</b>: показано ${pts.length} місць.</p><div class="list">${rows}</div>`;
   };
   function drawKeys() {
     const wf = waterFish(fishWater);
     $('#fHere').innerHTML = `<b>Тут ловиться:</b> ${wf.keys.map(k => FISH[k].n.toLowerCase()).join(', ')}.<br>${esc(wf.src)}`;
-    $('#fKeys').innerHTML = `<button class="chip b" data-all="1">Уся риба тут</button>` + wf.keys.map(k => { const f = FISH[k]; return `<button class="chip b" data-fish="${k}" aria-pressed="${fs.keys.includes(k)}"><i style="background:${f.c}"></i>${f.n}</button>`; }).join('');
+    $('#fKeys').innerHTML = `<button class="chip b" data-all="1">Уся риба</button>` + Object.keys(FISH).map(k => { const f = FISH[k], here = wf.keys.includes(k); return `<button class="chip b" data-fish="${k}" aria-pressed="${fs.keys.includes(k)}"><i style="background:${f.c}"></i>${f.n}${here ? '' : ' <span class="note">(не підтверджено тут)</span>'}</button>`; }).join('');
     $('#fKeys').querySelectorAll('[data-fish]').forEach(b => b.onclick = () => { const k = b.dataset.fish; fs.keys = fs.keys.includes(k) ? fs.keys.filter(x => x !== k) : [...fs.keys, k]; apply(); });
-    $('#fKeys').querySelector('[data-all]').onclick = () => { const all = wf.keys; fs.keys = all.every(k => fs.keys.includes(k)) ? [] : [...all]; apply(); };
+    $('#fKeys').querySelector('[data-all]').onclick = () => { const all = Object.keys(FISH); fs.keys = all.every(k => fs.keys.includes(k)) ? [] : [...all]; apply(); };
   }
   drawKeys();
   $('#fAll').onclick = () => { fishAll = !fishAll; $('#fAll').textContent = fishAll ? '✓ Усі водойми одразу' : 'Шукати в усіх водоймах одразу'; if (fishAll) { fs.keys = Object.keys(FISH); map.fitBounds(L.latLngBounds(AREAS.map(a => a.LL)).pad(0.05)); } else pickAll(); drawKeys(); apply(); };

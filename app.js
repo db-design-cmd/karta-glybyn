@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '7.0.0';
+const VERSION = '7.0.1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';

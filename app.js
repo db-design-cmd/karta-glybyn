@@ -1,7 +1,7 @@
 /* Карта глибин Хмельниччини — офлайн-застосунок для рибалки (PWA). */
 'use strict';
 {
-const VERSION = '8.3.1';
+const VERSION = '8.3.2';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = (n, d = 1) => Number.isFinite(n) ? n.toFixed(d).replace('.', ',') : '—';
@@ -648,7 +648,7 @@ let pickCb = null;
 function pick(text, cb) { pickCb = cb; $('#modeText').textContent = text; $('#mode').classList.remove('hide'); closeSheet(); }
 $('#modeCancel').onclick = () => { pickCb = null; $('#mode').classList.add('hide'); };
 map.on('click', e => {
-  if (RUL) { RUL.push(e.latlng); drawRuler(); return; }
+  if (RUL) { RUL.push(rulerSnap(e.latlng)); map.closePopup(); drawRuler(); return; }
   if (pickCb) { const cb = pickCb; pickCb = null; $('#mode').classList.add('hide'); cb(e.latlng); return; }
   if ($('#sheet').classList.contains('open')) { closeSheet(); return; }
   const r = depthAt(e.latlng.lat, e.latlng.lng); if (!r || !Number.isFinite(r.d)) return;
@@ -1461,8 +1461,18 @@ map.on('rotate move', () => { if (NAV) updateNav(); });
 /* ---------- лінійка: виміряти яму, бровку, відстань ---------- */
 let RUL = null;
 const rulLayer = L.layerGroup().addTo(map);
+// у режимі лінійки точка «прилипає» до значка поруч (риба, мітка, яма), щоб міряти до нього точно
+function rulerSnap(ll) {
+  const p = map.latLngToContainerPoint(ll); let best = null, bd = 24;
+  map.eachLayer(l => {
+    if (!l.getLatLng || l.options?.interactive === false || rulLayer.hasLayer(l) || l instanceof L.Popup || l instanceof L.Tooltip) return;
+    const q = map.latLngToContainerPoint(l.getLatLng()), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = l.getLatLng(); }
+  });
+  return best ? L.latLng(best.lat, best.lng) : ll;
+}
+map.on('popupopen', () => { if (RUL) map.closePopup(); });
 function rulerOn(on) {
-  RUL = on ? [] : null; rulLayer.clearLayers();
+  RUL = on ? [] : null; rulLayer.clearLayers(); map.getContainer().classList.toggle('ruler-mode', !!on);
   $('#bRuler').setAttribute('aria-pressed', String(!!on)); $('#ruler').classList.toggle('hide', !on);
   if (on) { closeSheet(); map.closePopup(); drawRuler(); toast('Торкайтесь карти: кожне торкання — нова точка'); }
 }
